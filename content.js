@@ -919,27 +919,29 @@
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const EASE = 'cubic-bezier(.2, .8, .2, 1)';
 
-  // Runs a content change, then eases the card from its old size to the new
-  // one instead of letting it snap.
-  function resizeSmoothly(change) {
-    const before = overlay.classList.contains('bce-shown') ? card.getBoundingClientRect() : undefined;
+  // The card is never resized by animation: text squeezed into the previous
+  // sentence's width rewraps on every frame, which is what tires the eyes.
+  // A new sentence is a cut with a brief fade, laid out once at its final
+  // size. When only the translation changes (it arrived, or got longer), the
+  // original above it glides to its new place instead of jumping; the
+  // translation itself stays on the bottom edge.
+  function keepOriginalSteady(change) {
+    const glide = overlay.classList.contains('bce-shown') && !original.hidden && !reduceMotion.matches;
+    const before = glide ? original.getBoundingClientRect().top : undefined;
     change();
-    if (!before || reduceMotion.matches) return;
-    const after = card.getBoundingClientRect();
-    if (Math.abs(before.width - after.width) < 1 && Math.abs(before.height - after.height) < 1) return;
-    card.animate([
-      { width: `${before.width}px`, height: `${before.height}px` },
-      { width: `${after.width}px`, height: `${after.height}px` },
-    ], { duration: 240, easing: EASE });
+    if (before === undefined) return;
+    const shift = before - original.getBoundingClientRect().top;
+    if (!(Math.abs(shift) >= 1)) return;
+    original.animate([
+      { transform: `translateY(${shift}px)` },
+      { transform: 'none' },
+    ], { duration: 220, easing: EASE });
   }
 
   function reveal(line) {
     // The placeholder has its own delayed fade-in (subtitles.css).
     if (line.hidden || reduceMotion.matches || !line.textContent || line.classList.contains('bce-pending')) return;
-    line.animate([
-      { opacity: 0, transform: 'translateY(0.3em)' },
-      { opacity: 1, transform: 'none' },
-    ], { duration: 260, easing: EASE });
+    line.animate([{ opacity: 0.2 }, { opacity: 1 }], { duration: 160, easing: 'ease-out' });
   }
 
   // Each word-like piece gets its own span, so it can be hovered and clicked.
@@ -981,7 +983,7 @@
       trackDisplayedSource(result);
       return;
     }
-    resizeSmoothly(() => setTranslation(result));
+    keepOriginalSteady(() => setTranslation(result));
     reveal(translation);
   }
 
@@ -994,7 +996,7 @@
       return;
     }
     const changed = text !== shownText || cue !== displayedCue;
-    resizeSmoothly(() => fillCaption(text, result, cue));
+    fillCaption(text, result, cue);
     if (changed) {
       reveal(original);
       reveal(translation);
@@ -1340,7 +1342,7 @@
       if (fixed) storeTranslation(corrections, text, fixed);
       if (text === visibleCaptionText(active)) {
         // The corrected caption replaces the one on the card along with its translation.
-        if (fixed && !held && shownText === text) resizeSmoothly(() => fillOriginal(text));
+        if (fixed && !held && shownText === text) fillOriginal(text);
         showTranslation(result);
       }
     } catch (error) {
