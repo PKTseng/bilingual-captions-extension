@@ -11,7 +11,11 @@ const languages = require('../languages.js');
 class Element extends EventTarget {
   children = [];
   dataset = {};
-  style = { setProperty() {} };
+  attributes = new Map();
+  style = {
+    setProperty(name, value) { this[name] = value; },
+    getPropertyValue(name) { return this[name] ?? ''; },
+  };
   classes = new Set();
   classList = {
     add: (name) => this.classes.add(name),
@@ -21,12 +25,26 @@ class Element extends EventTarget {
   };
   set textContent(value) { this.children = [value]; }
   get textContent() { return this.children.map((child) => child.textContent ?? child).join(''); }
-  append(...children) { this.children.push(...children); }
+  append(...children) {
+    for (const child of children) {
+      if (child instanceof Element) {
+        child.remove();
+        child.parentNode = this;
+      }
+      this.children.push(child);
+    }
+  }
   prepend(...children) { this.children.unshift(...children); }
   replaceChildren(...children) { this.children = children; }
-  contains(item) { return this.children.includes(item); }
-  setAttribute() {}
-  remove() {}
+  contains(item) { return this.children.some((child) => child === item || child instanceof Element && child.contains(item)); }
+  setAttribute(name, value) { this.attributes.set(name, String(value)); }
+  getAttribute(name) { return this.attributes.get(name) ?? null; }
+  focus() {}
+  remove() {
+    if (!this.parentNode) return;
+    this.parentNode.children = this.parentNode.children.filter((child) => child !== this);
+    this.parentNode = null;
+  }
   getBoundingClientRect() { return { width: 100, height: 40 }; }
 }
 
@@ -41,6 +59,7 @@ function deferred() {
 async function openPlayer(translate = async (text) => '基本 ' + text, live = false, stored = {}, browser = {}) {
   const elements = [];
   const document = new EventTarget();
+  document.featurePolicy = browser.featurePolicy;
   document.createElement = () => {
     const item = new Element();
     elements.push(item);
@@ -50,14 +69,22 @@ async function openPlayer(translate = async (text) => '基本 ' + text, live = f
   let now = 0;
   let raw = 'One.';
   const captions = { getClientRects: () => [1], querySelectorAll: () => [{ textContent: raw }] };
-  const cc = { getAttribute: (key) => key === 'aria-pressed' ? 'true' : null, getClientRects: () => [1] };
-  const player = new Element();
+  let ccPressed = true;
+  const cc = {
+    getAttribute: (key) => key === 'aria-pressed' ? String(ccPressed) : null,
+    getClientRects: () => [1],
+    click() { ccPressed = !ccPressed; },
+  };
+  const player = browser.player ?? new Element();
   player.querySelector = (selector) => ({
     video, '.ytp-subtitles-button': live && cc, '.ytp-caption-window-container': live && captions,
-  })[selector] || null;
-  document.querySelector = (selector) => selector === '#movie_player' ? player : null;
+  })[selector] || browser.playerElements?.[selector] || null;
+  player.querySelectorAll = (selector) => browser.playerElements?.[selector] ?? [];
+  document.querySelector = (selector) => selector === (browser.playerSelector ?? '#movie_player') ? player
+    : browser.pageElements?.[selector] ?? null;
   const window = new EventTarget();
-  const cues = ['One', 'Two', 'Three'].map((text, i) => ({ text, start: [0, 2, 180][i], end: [2, 4, 182][i] }));
+  const cues = browser.cues ?? ['One', 'Two', 'Three']
+    .map((text, i) => ({ text, start: [0, 2, 180][i], end: [2, 4, 182][i] }));
   const response = deferred();
   let poll, changed, onMessage;
   const sent = [];
@@ -68,6 +95,7 @@ async function openPlayer(translate = async (text) => '基本 ' + text, live = f
     clearTimeout, setTimeout: () => 1,
     location: new URL('https://www.youtube.com/watch?v=test'),
     setInterval: (fn) => { poll = fn; }, matchMedia: () => ({ matches: true }),
+    bceCaptions: require('../captions.js'),
     bceTranscript: { readTranscript: () => [], openTranscript: () => false },
     bcePageBridge: {
       cachedTimedText: (id) => live || id === 'silent' ? undefined : { cues },
@@ -78,21 +106,26 @@ async function openPlayer(translate = async (text) => '基本 ' + text, live = f
     bceLanguages: languages,
     bceSevenKnights: require('../seven-knights-glossary.js'),
     bceSettings: settings, bceAiTranslator: ai,
+    bceVocabularyStore: require('../vocabulary-store.js'),
     // Writes wait for a flush that these tests never trigger.
     bceTranslationStore: {
       ...store,
       createTranslationStore: (options) => store.createTranslationStore({ ...options, setTimer: () => 1, clearTimer() {} }),
     },
     Translator: { create: async () => ({ translate, destroy() {} }) },
-    navigator: { userActivation: { isActive: false } },
+    navigator: { userActivation: { isActive: false }, clipboard: { writeText: async (text) => browser.onCopy?.(text) } },
     ...browser,
     chrome: {
       runtime: { sendMessage: async (payload) => {
         if (payload.type === 'bce-seven-knights-terms') return require('../data/seven-knights-terms.json');
+        if (payload.type === 'bce-open-options') return browser.onOpenOptions?.();
+        if (payload.type === 'bce-save-word') return browser.onSaveWord?.(payload.word);
+        if (payload.type === 'bce-lookup-word') return browser.onLookupWord?.(payload.word);
+        if (payload.type.startsWith('bce-review-')) return browser.onReview?.(payload);
         const { lines } = JSON.parse(payload.messages[1].content);
         sent.push(...lines);
         payloads.push(payload);
-        const error = await response.promise;
+        const error = await (browser.waitForAiReply?.(lines) ?? response.promise);
         if (error) return { ok: false, error };
         // `browser.aiReply` lets a test answer with more than translations.
         const reply = browser.aiReply ? browser.aiReply(lines) : { t: lines.map((line) => 'AI ' + line) };
@@ -114,11 +147,27 @@ async function openPlayer(translate = async (text) => '基本 ' + text, live = f
     poll();
   }
   const line = elements.find((el) => el.className === 'bce-line bce-translation');
-  const select = (tier) => changed({ [settings.SETTINGS_KEY]: { newValue: { tier } } }, 'local');
+  const original = elements.find((el) => el.className === 'bce-line bce-original');
+  const card = elements.find((el) => el.className === 'bce-card');
+  const updateSettings = (newValue) => changed({ [settings.SETTINGS_KEY]: { newValue } }, 'local');
   return {
-    line, respond: response.resolve, say, select, sent, payloads,
+    line, respond: response.resolve, say, select: (tier) => updateSettings({ tier }), sent, payloads, updateSettings,
     stage: elements.find((el) => el.className === 'bce-stage'),
-    original: elements.find((el) => el.className === 'bce-line bce-original'),
+    card,
+    overlay: elements.find((el) => el.className === 'bce-overlay'),
+    vocabulary: elements.find((el) => el.className === 'bce-vocabulary'),
+    vocabularyList: elements.find((el) => el.className === 'bce-vocabulary-list'),
+    vocabularyDetail: elements.find((el) => el.className === 'bce-vocabulary-detail'),
+    reviewElement: (name) => elements.findLast((el) => el.className === `bce-review${name ? '-' + name : ''}`),
+    original,
+    clickWord({ translated = false } = {}) {
+      const word = elements.findLast((item) => item.className === 'bce-word' && (translated ? line : original).contains(item));
+      word.closest = () => word;
+      card.dispatchEvent(Object.assign(new Event('mousedown'), { button: 0 }));
+      const mouseup = Object.assign(new Event('mouseup'), { button: 0 });
+      Object.defineProperty(mouseup, 'target', { value: word });
+      document.dispatchEvent(mouseup);
+    },
     // Playback moves on by `ms` in poll-sized steps.
     play(ms) {
       for (let left = ms; left > 0; left -= 250) {
@@ -127,6 +176,7 @@ async function openPlayer(translate = async (text) => '基本 ' + text, live = f
       }
     },
     sourceLanguage(value) { changed({ bceSourceLanguage: { newValue: value } }, 'local'); },
+    vocabularyChanged(words) { changed({ bceSavedWords: { newValue: words } }, 'local'); },
     toggle: elements.find((el) => el.className === 'bce-toggle'),
     indicator: elements.find((el) => el.className === 'bce-toggle-source'),
     toast: elements.find((el) => el.className === 'bce-copied'),
@@ -136,7 +186,13 @@ async function openPlayer(translate = async (text) => '基本 ' + text, live = f
     video,
     menuItem: (key) => elements.findLast((el) => el.dataset.key === key),
     display(mode) { changed({ bceCaptionDisplayMode: { newValue: mode } }, 'local'); },
+    backgroundFromOtherTab(value) { changed({ bceCaptionBackground: { newValue: value } }, 'local'); },
     toggleCaptions() { window.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyC', altKey: true })); },
+    press(key) {
+      const event = Object.assign(new Event('keydown', { cancelable: true }), { key });
+      window.dispatchEvent(event);
+      return event;
+    },
     menuSwitch() {
       this.toggle.dispatchEvent(new Event('click'));
       elements.findLast((el) => el.dataset.key === 'switch').dispatchEvent(new Event('click'));
@@ -151,6 +207,12 @@ async function openPlayer(translate = async (text) => '基本 ' + text, live = f
       return reply;
     },
     go(time) { video.currentTime = time; poll(); },
+    seek(time) {
+      const event = new Event('seeking');
+      Object.defineProperty(event, 'target', { value: video });
+      document.dispatchEvent(event);
+      this.go(time);
+    },
   };
 }
 

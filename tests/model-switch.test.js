@@ -2,7 +2,57 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const settings = require('../settings.js');
 const store = require('../translation-store.js');
-const { flush, deferred, openPlayer } = require('./player-harness.js');
+const { Element, flush, deferred, openPlayer } = require('./player-harness.js');
+
+test('an embedded player can open bilingual captions with its YouTube translation track', async () => {
+  const controls = new Element();
+  const surface = new Element();
+  controls.closest = (selector) => selector === '#player-controls' ? surface : null;
+  let ccOn = false;
+  const cc = {
+    getAttribute: (key) => key === 'aria-pressed' ? String(ccOn) : null,
+    getClientRects: () => [1],
+    click() { ccOn = !ccOn; },
+  };
+  const timed = {
+    cues: [{ start: 0, end: 2, text: 'Hello' }, { start: 2, end: 4, text: 'Hello' }],
+    source: 'YouTube 英文字幕',
+    language: 'en',
+  };
+  const session = await openPlayer(undefined, false, {}, {
+    location: new URL('https://www.youtube-nocookie.com/embed/0vZ_UVLhSQQ?enablejsapi=1'),
+    featurePolicy: { allowsFeature: (name) => name !== 'translator' },
+    pageElements: {
+      '#player-control-overlay .player-controls-top-right': controls,
+      '#player-control-overlay .ytmClosedCaptioningButtonButton': cc,
+    },
+    bcePageBridge: {
+      cachedTimedText: () => undefined,
+      requestTimedText: async () => timed,
+      requestVideoDetails: async () => ({}),
+      cachedVideoDetails: () => undefined,
+      requestYoutubeTranslation: async () => [
+        { start: 0, end: 2.2, text: '你好' },
+        { start: 2.25, end: 4, text: '哈囉' },
+      ],
+    },
+  });
+  assert.ok(controls.contains(session.toggle));
+  assert.ok(surface.children.some((element) => element.className === 'bce-overlay'));
+  session.menuSwitch();
+  await flush();
+  assert.equal(session.status().videoId, '0vZ_UVLhSQQ');
+  assert.equal(ccOn, true);
+  assert.equal(session.original.textContent, 'Hello');
+  assert.equal(session.line.textContent, '你好');
+  session.go(2.1);
+  assert.equal(session.line.textContent, '');
+  session.go(2.5);
+  assert.equal(session.line.textContent, '哈囉');
+  session.enabledFromOtherTab(false);
+  assert.equal(session.playingCaptions(), false);
+  assert.equal(ccOn, false);
+});
 
 async function playerSession(translate, live = false, stored = {}) {
   const session = await openPlayer(translate, live, stored);
@@ -289,4 +339,40 @@ test('the toolbar popup hears what the tab is showing', async () => {
   assert.equal(status.enabled, true);
   assert.equal(status.running, true);
   assert.match(status.translation, /基本/);
+});
+
+test('the caption background is off by default and the menu switch saves each change', async () => {
+  const stored = {};
+  const session = await openPlayer(undefined, false, stored);
+  assert.equal(session.card.dataset.background, 'none');
+  session.toggle.dispatchEvent(new Event('click'));
+  const backgroundSwitch = () => session.menuItem('background');
+  assert.equal(backgroundSwitch().getAttribute('role'), 'menuitemcheckbox');
+  assert.equal(backgroundSwitch().getAttribute('aria-checked'), 'false');
+  backgroundSwitch().dispatchEvent(new Event('click'));
+  await flush();
+  assert.equal(session.card.dataset.background, 'shade');
+  assert.equal(backgroundSwitch().getAttribute('aria-checked'), 'true');
+  assert.equal(stored.bceCaptionBackground, 'shade');
+  const reopened = await openPlayer(undefined, false, stored);
+  assert.equal(reopened.card.dataset.background, 'shade');
+
+  backgroundSwitch().dispatchEvent(new Event('click'));
+  await flush();
+  assert.equal(session.card.dataset.background, 'none');
+  assert.equal(backgroundSwitch().getAttribute('aria-checked'), 'false');
+  assert.equal(stored.bceCaptionBackground, 'none');
+});
+
+test('the background switch preserves a saved dark background and reflects changes from other tabs', async () => {
+  const session = await openPlayer(undefined, false, { bceCaptionBackground: 'dark' });
+  assert.equal(session.card.dataset.background, 'dark');
+  session.toggle.dispatchEvent(new Event('click'));
+  assert.equal(session.menuItem('background').getAttribute('aria-checked'), 'true');
+
+  session.backgroundFromOtherTab('none');
+  assert.equal(session.card.dataset.background, 'none');
+  assert.equal(session.menuItem('background').getAttribute('aria-checked'), 'false');
+  const unknown = await openPlayer(undefined, false, { bceCaptionBackground: 'neon' });
+  assert.equal(unknown.card.dataset.background, 'none');
 });

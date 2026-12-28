@@ -3,6 +3,8 @@ const assert = require('node:assert/strict');
 const lang = require('../languages.js');
 const captions = require('../captions.js');
 const transcript = require('../transcript.js');
+require('../subtitle-parser.js');
+const { parseSubtitleFile } = globalThis.bceSubtitleParser;
 
 test('language codes are reduced to the supported base language', () => {
   assert.equal(lang.normalizeLanguage('en-US'), 'en');
@@ -80,6 +82,30 @@ test('English splitting is unchanged by the language traits', () => {
     ['Hello there.', 'i am here']);
 });
 
+test('YouTube caption events remove formatting tags before sentence splitting', () => {
+  const events = [{ tStartMs: 0, dDurationMs: 4000, segs: [
+    { utf8: 'Use <b>simple English.</b>' }, { utf8: '&lt;i&gt;Try it now.&lt;/i&gt;' },
+  ] }];
+  assert.deepEqual(captions.fromJson3(events).map((cue) => cue.text), ['Use simple English.', 'Try it now.']);
+});
+
+test('WebVTT cue word times index the text after removing escaped formatting tags', () => {
+  const cues = parseSubtitleFile('WEBVTT\n\n00:00:01.000 --> 00:00:04.000\n'
+    + '<b>Use</b> &lt;b&gt;<00:00:02.000>simple English.&lt;/b&gt;');
+  assert.deepEqual(cues, [{ start: 1, end: 4, text: 'Use simple English.', marks: [{ index: 4, time: 2 }] }]);
+});
+
+test('YouTube keeps a punctuated long sentence and switches at the next timed word', () => {
+  const first = 'When you install the package and start the server, open the browser so that you can follow the example exactly as I show it.';
+  const words = `${first} Now we can begin.`.split(' ');
+  const events = [{ tStartMs: 0, dDurationMs: words.length * 400,
+    segs: words.map((utf8, index) => ({ utf8, tOffsetMs: index * 400 })) }];
+  const cues = captions.fromJson3(events, { asr: true });
+  assert.deepEqual(cues.map((cue) => cue.text), [first, 'Now we can begin.']);
+  assert.equal(cues[1].start, first.split(' ').length * 400 / 1000);
+  assert.equal(cues[0].end, cues[1].start);
+});
+
 test('Japanese subtitle files join lines without spaces when they use 。', () => {
   const cues = transcript.sentenceCues([
     { start: 0, end: 2, text: '今日は晴れ' },
@@ -102,4 +128,25 @@ test('English subtitle lines are still merged into sentences', () => {
     { start: 2, end: 4, text: 'sentence. And another.' },
   ]);
   assert.deepEqual(cues.map((cue) => cue.text), ['This is one sentence.', 'And another.']);
+});
+
+test('long captions prefer a source line boundary with its original video time', () => {
+  const texts = [
+    'Now this is certainly ok and not too much work but it actually is possible to define some scripts in',
+    'that can help us with tasks like this, and we can also use them for other things',
+    'that will come up when we start working with a new project.',
+  ];
+  const lines = texts.map((text, i) => ({ start: [33, 38, 41][i], end: [38, 41, 48][i], text }));
+  const cues = captions.compactCues(transcript.sentenceCues(lines));
+  assert.deepEqual(cues.map(({ text, start, end }) => ({ text, start, end })), lines);
+});
+
+test('long captions prefer a clause break and follow an explicit word timestamp', () => {
+  const first = 'When you finish installing the dependencies and starting the development server,';
+  const second = 'open your browser to check that the application is running locally.';
+  const cue = { text: `${first} ${second}`, start: 0, end: 10, marks: [{ index: first.length + 1, time: 6 }] };
+  const [a, b] = captions.compactCues([cue]);
+  assert.deepEqual([a.text, b.text], [first, second]);
+  assert.equal(a.end, 6);
+  assert.equal(b.start, 6);
 });

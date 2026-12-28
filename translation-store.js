@@ -11,7 +11,10 @@
   // details, the source language and the glossary.
   // 3: Korean dialogue guidance and context-sensitive game terminology.
   // 4: distinguish Korean transcendence goals from elapsed seconds.
-  const VERSION = 4;
+  // 5: course context helps disambiguate lesson resources and technical terms.
+  // 6: auto captions are scanned whole first, and the batches follow stricter
+  // translation and correction rules; a record may carry the scan.
+  const VERSION = 6;
   const PREFIX = 'bceTx';
   const RECORD_PREFIX = `${PREFIX}${VERSION}:`;
   const INDEX_KEY = `${PREFIX}${VERSION}Index`;
@@ -44,6 +47,17 @@
 
   const toTuple = ([text, { t, s }]) => (s ? [text, t, s] : [text, t]);
 
+  // The scan of the whole video: { fixes: [[wrong, right]], names: [name] }.
+  function readScan(record) {
+    const scan = record?.scan;
+    if (!scan || typeof scan !== 'object') return undefined;
+    const text = (value) => typeof value === 'string' && value.trim();
+    const fixes = Array.isArray(scan.fixes)
+      ? scan.fixes.filter((pair) => Array.isArray(pair) && text(pair[0]) && text(pair[1])).map(([a, b]) => [a, b]) : [];
+    const names = Array.isArray(scan.names) ? scan.names.filter(text) : [];
+    return fixes.length || names.length ? { fixes, names } : undefined;
+  }
+
   function readIndex(value) {
     const index = {};
     if (!value || typeof value !== 'object') return index;
@@ -64,6 +78,8 @@
   }) {
     // key -> Map of lines not written yet.
     let dirty = new Map();
+    // key -> scan not written yet.
+    let dirtyScans = new Map();
     // key -> time it was last opened without anything to write.
     let touched = new Map();
     let timer;
@@ -78,17 +94,18 @@
       }, flushDelayMs);
     }
 
-    async function write(pending, opened) {
-      const keys = [...pending.keys()];
+    async function write(pending, scans, opened) {
+      const keys = [...new Set([...pending.keys(), ...scans.keys()])];
       const stored = await area.get([INDEX_KEY, ...keys]);
       const index = readIndex(stored[INDEX_KEY]);
       const at = now();
       for (const [key, time] of opened) if (Object.hasOwn(index, key)) index[key] = Math.max(index[key], time);
       const updates = {};
-      for (const [key, lines] of pending) {
+      for (const key of keys) {
         const merged = readEntries(stored[key]);
-        for (const [text, entry] of lines) merged.set(text, entry);
-        updates[key] = { at, lines: [...merged].map(toTuple) };
+        for (const [text, entry] of pending.get(key) ?? []) merged.set(text, entry);
+        const scan = scans.get(key) ?? readScan(stored[key]);
+        updates[key] = { at, lines: [...merged].map(toTuple), ...(scan ? { scan } : {}) };
         index[key] = at;
       }
       const stale = staleKeys(index, maxRecords);
@@ -106,11 +123,13 @@
         timer = undefined;
       }
       const pending = dirty;
+      const scans = dirtyScans;
       const opened = touched;
       dirty = new Map();
+      dirtyScans = new Map();
       touched = new Map();
-      if (!pending.size && !opened.size) return chain;
-      chain = chain.then(() => write(pending, opened)).catch((error) => {
+      if (!pending.size && !scans.size && !opened.size) return chain;
+      chain = chain.then(() => write(pending, scans, opened)).catch((error) => {
         // Full storage or an orphaned copy: captions carry on without it.
         console.warn('[bce] 無法儲存譯文：', error);
       });
@@ -118,17 +137,19 @@
     }
 
     // Saved translations for this video and model, as { translations,
-    // sources } (caption -> chinese, caption -> corrected caption); empty
-    // when there are none or storage cannot be read.
+    // sources, scan } (caption -> chinese, caption -> corrected caption, the
+    // scan of the whole video or undefined); empty when there are none or
+    // storage cannot be read.
     async function load(videoId, model) {
-      const empty = () => ({ translations: new Map(), sources: new Map() });
+      const empty = () => ({ translations: new Map(), sources: new Map(), scan: undefined });
       if (!videoId || !model) return empty();
       const key = recordKey(videoId, model);
       try {
         await chain;
         const stored = await area.get(key);
         const entries = readEntries(stored[key]);
-        if (entries.size) {
+        const scan = readScan(stored[key]);
+        if (entries.size || scan) {
           // Rewatched videos stay among the newest, even with nothing new to write.
           touched.set(key, now());
           schedule();
@@ -139,7 +160,7 @@
           translations.set(text, t);
           if (s) sources.set(text, s);
         }
-        return { translations, sources };
+        return { translations, sources, scan };
       } catch {
         return empty();
       }
@@ -155,7 +176,15 @@
       schedule();
     }
 
-    return { load, save, flush };
+    function saveScan(videoId, model, scan) {
+      if (!videoId || !model) return;
+      const clean = readScan({ scan });
+      if (!clean) return;
+      dirtyScans.set(recordKey(videoId, model), clean);
+      schedule();
+    }
+
+    return { load, save, saveScan, flush };
   }
 
   const isStoreKey = (key) => key.startsWith(PREFIX)
@@ -177,7 +206,7 @@
   }
 
   const api = {
-    VERSION, RECORD_PREFIX, INDEX_KEY, MAX_RECORDS, FLUSH_DELAY_MS, recordKey, readLines, readEntries, staleKeys,
+    VERSION, RECORD_PREFIX, INDEX_KEY, MAX_RECORDS, FLUSH_DELAY_MS, recordKey, readLines, readEntries, readScan, staleKeys,
     createTranslationStore, summarize, clearAll,
   };
   globalThis.bceTranslationStore = api;

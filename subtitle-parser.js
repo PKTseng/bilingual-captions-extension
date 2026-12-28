@@ -1,6 +1,8 @@
 (() => {
   'use strict';
 
+  const { stripCaptionTags } = globalThis.bceCaptions;
+
   function parseSubtitleFile(source) {
     const timestamp = String.raw`((?:\d{2,}:)?\d{2}:\d{2}[,.]\d{3})`;
     const range = new RegExp(`^${timestamp}\\s+-->\\s+${timestamp}(?:\\s+.*)?$`);
@@ -16,7 +18,7 @@
         if (index === -1) return [];
         const [, from, to] = lines[index].trim().match(range);
         const [start, end] = [seconds(from), seconds(to)];
-        const pieces = lines.slice(index + 1).join(' ').split(/(<[^>]+>)/);
+        const pieces = stripCaptionTags(lines.slice(index + 1).join(' ')).split(/(<[^>]+>)/);
         let text = '';
         let pendingTime;
         const marks = [];

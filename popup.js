@@ -40,13 +40,15 @@
 
   function render(report, tab) {
     if (!report) {
-      const onWatchPage = /^https:\/\/www\.youtube\.com\/watch\b/.test(tab?.url ?? '');
+      const url = tab?.url ?? '';
+      const onWatchPage = /^https:\/\/www\.youtube\.com\/watch\b/.test(url)
+        || /^https:\/\/www\.udemy\.com\/course\/[^/]+\/learn\/lecture\/\d+(?:[/?#]|$)/.test(url);
       showLine(onWatchPage
         ? '這個分頁還沒載入雙語字幕，請重新整理頁面。'
-        : '在 YouTube 影片頁會顯示字幕狀態。若已在影片頁，請重新整理頁面。');
+        : '開啟 YouTube 影片、內嵌 YouTube 播放器或 Udemy 影片講座後，這裡會顯示字幕狀態。');
       return;
     }
-    if (!report.videoId) return showLine('打開一部 YouTube 影片後即可使用。');
+    if (!report.videoId) return showLine('打開 YouTube 影片或 Udemy 影片講座後即可使用。');
     if (!report.enabled) return showLine('雙語字幕已關閉。');
     if (!report.running) return showLine(report.notice || '正在等候影片的字幕…');
     const code = normalizeLanguage(report.language);
@@ -63,7 +65,13 @@
     let report;
     try {
       [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (tab?.id !== undefined) report = await chrome.tabs.sendMessage(tab.id, { type: 'bce-status' });
+      if (tab?.id !== undefined) {
+        report = await chrome.tabs.sendMessage(tab.id, { type: 'bce-status' }, { frameId: 0 }).catch(() => undefined);
+        if (!report?.videoId) {
+          const embedded = await chrome.tabs.sendMessage(tab.id, { type: 'bce-status', embedded: true }).catch(() => undefined);
+          report = embedded ?? report;
+        }
+      }
     } catch {
       // No content script there: another site, or a tab opened before the extension loaded.
     }
@@ -106,7 +114,7 @@
   enabled.addEventListener('change', () => void save({ [ENABLED_KEY]: enabled.checked }));
   language.addEventListener('change', () => void save({ [SOURCE_LANGUAGE_KEY]: mergeSourceLanguage(language.value) }));
 
-  // The tab reacts to the change on its own; ask again once it has.
+  // The player reacts to the change on its own; ask again once it has.
   let statusTimer;
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;

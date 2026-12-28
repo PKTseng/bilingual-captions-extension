@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "雙語字幕",
   "version": "0.8.0",
-  "description": "在 YouTube 顯示原文（英文、日文、韓文、泰文）和繁體中文雙字幕，可選 Chrome 內建翻譯或 AI 翻譯。",
+  "description": "在 YouTube 和 Udemy 顯示雙語字幕，並用 Chrome 本機或 AI 翻譯閱讀英文文章的繁中對照。",
   "permissions": [
     "storage",
     "unlimitedStorage"
@@ -31,8 +31,11 @@
   "content_scripts": [
     {
       "matches": [
-        "https://www.youtube.com/*"
+        "https://www.youtube.com/*",
+        "https://www.youtube-nocookie.com/embed/*",
+        "https://www.udemy.com/course/*/learn/*"
       ],
+      "all_frames": true,
       "js": [
         "page-hook.js"
       ],
@@ -41,8 +44,11 @@
     },
     {
       "matches": [
-        "https://www.youtube.com/*"
+        "https://www.youtube.com/*",
+        "https://www.youtube-nocookie.com/embed/*",
+        "https://www.udemy.com/course/*/learn/*"
       ],
+      "all_frames": true,
       "js": [
         "languages.js",
         "captions.js",
@@ -53,10 +59,31 @@
         "seven-knights-glossary.js",
         "ai-translator.js",
         "translation-store.js",
+        "vocabulary-store.js",
         "content.js"
       ],
       "css": [
         "subtitles.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://*/*"
+      ],
+      "exclude_matches": [
+        "https://www.youtube.com/*",
+        "https://www.youtube-nocookie.com/embed/*",
+        "https://www.udemy.com/course/*/learn/*"
+      ],
+      "js": [
+        "languages.js",
+        "settings.js",
+        "ai-translator.js",
+        "article-translator.js"
+      ],
+      "css": [
+        "article-translation.css"
       ],
       "run_at": "document_idle"
     }

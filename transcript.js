@@ -47,8 +47,12 @@
         };
         const start = cueTime(first, startIndex);
         const end = cueTime(last, endIndex);
-        const marks = spans.flatMap((span) => (span.marks ?? [])
-          .map((mark) => ({ index: span.from + mark.index - startIndex, time: mark.time })))
+        const marks = spans.flatMap((span) => {
+          const words = span.marks ?? [];
+          const lineStart = { index: 0, time: words[0]?.index === 0 ? words[0].time : span.start, lineStart: true };
+          return [lineStart, ...words.filter((mark) => mark.index > 0)]
+            .map((mark) => ({ ...mark, index: span.from + mark.index - startIndex }));
+        })
           .filter((mark) => mark.index >= 0 && mark.index < phrase.length);
         const startMark = marks.find((mark) => mark.index === 0);
         const endMark = last.marks?.find((mark) => last.from + mark.index === endIndex + 1);
@@ -81,11 +85,13 @@
   // seconds, so each line ends where the next begins (at most 7 s later).
   // `chooseTraits` gets the panel's text and returns the language's traits.
   function readTranscript(video, chooseTraits = () => undefined) {
+    const { stripCaptionTags } = globalThis.bceCaptions;
     const rows = [...document.querySelectorAll(TRANSCRIPT_ROWS)].filter((row) => row.getClientRects().length);
     const segments = rows.flatMap((row) => {
       const stamp = row.querySelector('.segment-timestamp, [class*="timestamp"]')?.textContent.trim();
       if (!stamp || !/^\d+(?::\d{2}){1,2}$/.test(stamp)) return [];
-      const text = row.querySelector('.segment-text, [class*="segment-text"], [class*="segmentText"], [class*="transcriptSegmentText"]')?.textContent.trim();
+      const raw = row.querySelector('.segment-text, [class*="segment-text"], [class*="segmentText"], [class*="transcriptSegmentText"]')?.textContent;
+      const text = stripCaptionTags(raw ?? '').trim();
       const start = stamp.split(':').reduce((time, part) => time * 60 + Number(part), 0);
       return text ? [{ start, text }] : [];
     }).sort((a, b) => a.start - b.start);

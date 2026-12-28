@@ -17,7 +17,9 @@ function loadHook(tracks, { served = tracks.map((t) => `${t.languageCode}/${t.ki
   };
   window.fetch = async (url) => {
     const parsed = new URL(url);
-    const key = `${parsed.searchParams.get('lang')}/${parsed.searchParams.get('kind') ?? ''}`;
+    const target = parsed.searchParams.get('tlang');
+    const key = `${parsed.searchParams.get('lang')}/${parsed.searchParams.get('kind') ?? ''}`
+      + (target ? `/${target}` : '');
     fetched.push(key);
     const events = served.includes(key) ? [{ tStartMs: 0, dDurationMs: 1000, segs: [{ utf8: key }] }] : [];
     return { ok: true, text: async () => JSON.stringify({ events }) };
@@ -35,7 +37,7 @@ function loadHook(tracks, { served = tracks.map((t) => `${t.languageCode}/${t.ki
     document: { querySelector: () => ({ getPlayerResponse: () => response }) },
   });
   let counter = 0;
-  function ask(type, language) {
+  function ask(type, language, kind) {
     const requestId = `r${++counter}`;
     return new Promise((resolve) => {
       const waiter = (data) => {
@@ -46,7 +48,7 @@ function loadHook(tracks, { served = tracks.map((t) => `${t.languageCode}/${t.ki
       };
       waiters.add(waiter);
       window.dispatchEvent(Object.assign(new Event('message'), {
-        source: window, data: { source: 'bce-content', type, videoId: 'v1', language, requestId },
+        source: window, data: { source: 'bce-content', type, videoId: 'v1', language, kind, requestId },
       }));
     });
   }
@@ -59,6 +61,52 @@ const tracks = [
   { languageCode: 'ja' },
   { languageCode: 'zh-Hant' },
 ];
+
+test('Udemy uses the current lecture response to download only the chosen language’s VTT', { timeout: 1000 }, async () => {
+  const window = new EventTarget();
+  const location = new URL('https://www.udemy.com/course/node/learn/lecture/42');
+  const fetched = [];
+  const vtt = 'WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nThe whole sentence.';
+  window.fetch = async (url, options) => {
+    fetched.push({ url: String(url), credentials: options.credentials });
+    return { ok: true, text: async () => vtt };
+  };
+  class XMLHttpRequest extends EventTarget { open() {} }
+  vm.runInNewContext(code, { window, URL, XMLHttpRequest, location, AbortSignal });
+  const lecture = new XMLHttpRequest();
+  lecture.open('GET', '/api-2.0/users/me/subscribed-courses/12/lectures/42/?fields[asset]=captions');
+
+  const url = 'https://vtt-c.udemycdn.com/101/en_US/english.vtt';
+  function ask(videoId) {
+    return new Promise((resolve) => {
+      window.postMessage = (data) => resolve(data);
+      window.dispatchEvent(Object.assign(new Event('message'), {
+        source: window, origin: location.origin,
+        data: { source: 'bce-content', type: 'udemy-track', requestId: 'r1', videoId, language: 'en' },
+      }));
+    });
+  }
+  const reply = ask('udemy:42');
+  lecture.status = 200;
+  lecture.responseType = 'json';
+  lecture.response = { id: 42, asset: { captions: [
+    { locale_id: 'en_US', source: 'auto', url: 'https://vtt-c.udemycdn.com/101/en_US/auto.vtt' },
+    { locale_id: 'en_US', source: 'manual', url: 'https://example.com/subtitles.vtt' },
+    { locale_id: 'en_US', source: 'manual', url },
+    { locale_id: 'ja_JP', source: 'manual', url: 'https://vtt-c.udemycdn.com/101/ja_JP/ja.vtt' },
+  ] } };
+  lecture.dispatchEvent(new Event('loadend'));
+  assert.equal((await reply).vtt, vtt);
+  assert.deepEqual(fetched, [{ url, credentials: 'omit' }]);
+  assert.equal((await ask('udemy:41')).vtt, undefined);
+});
+
+test('the translated track requests Traditional Chinese for the selected source track', async () => {
+  const hook = loadHook(tracks, { served: ['ja/asr/zh-Hant'] });
+  const reply = await hook.ask('translate-track', 'ja', 'asr');
+  assert.equal(reply.events[0].segs[0].utf8, 'ja/asr/zh-Hant');
+  assert.deepEqual(hook.fetched, ['ja/asr/zh-Hant']);
+});
 
 test('auto picks the spoken language (its auto track), human-made first', async () => {
   const hook = loadHook(tracks);

@@ -8,6 +8,8 @@
 (() => {
   'use strict';
 
+  if (window.top && window.top !== window && !location.pathname.startsWith('/embed/')) return;
+
   const FROM_PAGE = 'bce-timedtext';
   const FROM_CONTENT = 'bce-content';
   const TRACK_PARAMS = ['lang', 'kind', 'name', 'tlang', 'vssId'];
@@ -15,6 +17,89 @@
 
   function post(data) {
     window.postMessage({ source: FROM_PAGE, ...data }, location.origin);
+  }
+
+  // Kept in step with languages.js, which the page world does not load.
+  const SOURCE_CODES = ['en', 'ja', 'ko', 'th'];
+  const baseLanguage = (code) => String(code ?? '').toLowerCase().split(/[-_]/)[0];
+
+  if (location.hostname === 'www.udemy.com') {
+    hookUdemy();
+    return;
+  }
+
+  function hookUdemy() {
+    const lectureRequest = /^\/api-2\.0\/users\/me\/subscribed-courses\/\d+\/lectures\/(\d+)\/$/;
+    const currentLecture = () => /^\/course\/[^/]+\/learn\/lecture\/(\d+)\/?$/.exec(location.pathname)?.[1];
+    const loaded = new Map();
+    const pending = new Map();
+    const fetchCaption = window.fetch.bind(window);
+    const openRequest = XMLHttpRequest.prototype.open;
+
+    XMLHttpRequest.prototype.open = function (method, url) {
+      const result = openRequest.apply(this, arguments);
+      let parsed;
+      try { parsed = new URL(url, location.href); } catch { return result; }
+      const id = parsed.origin === location.origin && lectureRequest.exec(parsed.pathname)?.[1];
+      if (!id || !parsed.searchParams.get('fields[asset]')?.split(',').includes('captions')) return result;
+
+      const request = new Promise((resolve) => {
+        this.addEventListener('loadend', () => {
+          let captions;
+          try {
+            if (this.status === 200) {
+              const lecture = this.responseType === 'json' ? this.response : JSON.parse(this.responseText);
+              if (String(lecture?.id) === id && Array.isArray(lecture.asset?.captions)) {
+                captions = lecture.asset.captions.map(({ locale_id, source, url }) => ({ locale_id, source, url }));
+                loaded.delete(id);
+                loaded.set(id, captions);
+                // Keep the current lecture and a few recently viewed neighbours.
+                if (loaded.size > 5) loaded.delete(loaded.keys().next().value);
+              }
+            }
+          } catch {
+            // The player can still show its own live captions.
+          }
+          resolve(captions);
+        }, { once: true });
+      });
+      pending.set(id, request);
+      void request.then(() => { if (pending.get(id) === request) pending.delete(id); });
+      return result;
+    };
+
+    window.addEventListener('message', async (event) => {
+      const data = event.data;
+      if (event.source !== window || event.origin !== location.origin || data?.source !== FROM_CONTENT
+        || data.type !== 'udemy-track') return;
+      const id = currentLecture();
+      const reply = { type: 'track', requestId: data.requestId, videoId: data.videoId };
+      if (id && data.videoId === `udemy:${id}` && SOURCE_CODES.includes(data.language)) {
+        const captions = loaded.get(id) ?? await pending.get(id) ?? [];
+        const tracks = captions.filter((caption) => baseLanguage(caption.locale_id) === data.language)
+          .sort((a, b) => (a.source === 'auto') - (b.source === 'auto'));
+        for (const track of tracks) {
+          if (currentLecture() !== id) break;
+          try {
+            const url = new URL(track.url);
+            if (url.protocol !== 'https:' || !/^vtt-[a-z]\.udemycdn\.com$/.test(url.hostname)
+              || url.username || url.password || url.port) continue;
+            const response = await fetchCaption(url, {
+              credentials: 'omit', redirect: 'error', signal: AbortSignal.timeout(6000),
+            });
+            const vtt = response.ok ? await response.text() : '';
+            if (currentLecture() !== id) break;
+            if (/^\uFEFF?WEBVTT(?:\s|$)/.test(vtt)) {
+              post({ ...reply, vtt, asr: track.source === 'auto' });
+              return;
+            }
+          } catch {
+            // Try the next caption track in the same language.
+          }
+        }
+      }
+      post({ ...reply, error: 'empty' });
+    });
   }
 
   function remember(url) {
@@ -54,9 +139,6 @@
     // Resource timing unavailable.
   }
 
-  // Kept in step with languages.js, which the page world does not load.
-  const SOURCE_CODES = ['en', 'ja', 'ko', 'th'];
-  const baseLanguage = (code) => String(code ?? '').toLowerCase().split(/[-_]/)[0];
   // A copy of content.js from before languages existed asks for English.
   const wantedLanguage = (value) => value === 'auto' || SOURCE_CODES.includes(value) ? value : 'en';
 
@@ -100,7 +182,7 @@
 
   // Start from the player's own request when we have one (it carries the
   // token and client parameters), then switch it to this track.
-  function trackUrl(track, base) {
+  function trackUrl(track, base, targetLanguage) {
     const url = new URL(base ?? track.baseUrl ?? '/api/timedtext', location.href);
     if (base) {
       for (const key of TRACK_PARAMS) url.searchParams.delete(key);
@@ -108,7 +190,8 @@
         if (key !== 'tlang' && key !== 'fmt') url.searchParams.set(key, value);
       }
     }
-    url.searchParams.delete('tlang');
+    if (targetLanguage) url.searchParams.set('tlang', targetLanguage);
+    else url.searchParams.delete('tlang');
     url.searchParams.set('lang', track.languageCode);
     if (track.kind) url.searchParams.set('kind', track.kind);
     else url.searchParams.delete('kind');
@@ -127,22 +210,24 @@
     }
   }
 
-  async function load(videoId, wanted) {
+  async function load(videoId, wanted, translationKind) {
     const response = playerResponse(videoId);
     const all = captionTracks(response);
     const base = captured.get(videoId);
     const params = base && new URL(base).searchParams;
     const capturedAsr = params?.get('kind') === 'asr' && baseLanguage(params.get('lang'));
     const language = sourceLanguage(response, wanted) ?? (SOURCE_CODES.includes(capturedAsr) ? capturedAsr : 'en');
-    const listed = all.filter((track) => baseLanguage(track.languageCode) === language)
+    const listed = all.filter((track) => baseLanguage(track.languageCode) === language
+      && (translationKind === undefined || (track.kind ?? '') === translationKind))
       .sort((a, b) => (a.kind === 'asr') - (b.kind === 'asr'));
     // The player lists its tracks, and none is in this language.
     if (all.length && !listed.length) return { error: 'empty' };
     if (!listed.length && !base) return { error: 'no-token' };
-    const tracks = listed.length ? listed
+    const tracks = listed.length ? listed : translationKind !== undefined
+      ? [{ languageCode: language, kind: translationKind }]
       : [{ languageCode: language }, { languageCode: language, kind: 'asr' }];
     for (const track of tracks) {
-      const events = await download(trackUrl(track, base));
+      const events = await download(trackUrl(track, base, translationKind === undefined ? undefined : 'zh-Hant'));
       if (events) {
         return { events, track: { lang: baseLanguage(track.languageCode), kind: track.kind ?? '' } };
       }
@@ -159,8 +244,9 @@
       post({ type: 'details', requestId: data.requestId, videoId: data.videoId, ...videoDetails(data.videoId, wanted) });
       return;
     }
-    if (data.type !== 'load') return;
-    const result = await load(data.videoId, wanted);
+    const translating = data.type === 'translate-track';
+    if (data.type !== 'load' && !translating) return;
+    const result = await load(data.videoId, wanted, translating ? (data.kind === 'asr' ? 'asr' : '') : undefined);
     post({ type: 'track', requestId: data.requestId, videoId: data.videoId, ...result });
   });
 })();

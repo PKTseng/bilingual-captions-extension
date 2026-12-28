@@ -21,7 +21,7 @@
     }
   });
 
-  function askPage(type, id, language, ms) {
+  function askPage(type, id, language, ms, kind) {
     return new Promise((resolve) => {
       const requestId = `${Date.now()}-${++requestCounter}`;
       const finish = (data) => {
@@ -31,7 +31,7 @@
       };
       const timer = setTimeout(() => finish({ error: 'timeout' }), ms);
       pendingReplies.set(requestId, finish);
-      window.postMessage({ source: 'bce-content', type, videoId: id, language, requestId }, location.origin);
+      window.postMessage({ source: 'bce-content', type, videoId: id, language, requestId, kind }, location.origin);
     });
   }
 
@@ -85,6 +85,30 @@
     return timedCache;
   }
 
+  async function requestYoutubeTranslation(timed) {
+    const { stripCaptionTags } = globalThis.bceCaptions;
+    const reply = await askPage('translate-track', timed.videoId, timed.language, 15000, timed.asr ? 'asr' : '');
+    if (!Array.isArray(reply.events)) return [];
+    return reply.events.flatMap((event) => {
+      if (!Array.isArray(event.segs) || !Number.isFinite(event.tStartMs) || !(event.dDurationMs > 0)) return [];
+      const text = stripCaptionTags(event.segs.map((seg) => seg.utf8 ?? '').join('')).trim();
+      return text ? [{ start: event.tStartMs / 1000, end: (event.tStartMs + event.dDurationMs) / 1000, text }] : [];
+    }).sort((a, b) => a.start - b.start);
+  }
+
+  async function requestUdemyTimedText(id, language) {
+    const cached = cachedTimedText(id, language);
+    if (cached) return cached;
+    const reply = await askPage('udemy-track', id, language, 10000);
+    if (reply.videoId !== id || typeof reply.vtt !== 'string') return undefined;
+    const lines = globalThis.bceSubtitleParser.parseSubtitleFile(reply.vtt);
+    const cues = globalThis.bceTranscript.sentenceCues(lines, traitsOf(language));
+    if (!cues.length) return undefined;
+    timedCache = { videoId: id, preference: language, cues, language, asr: reply.asr === true,
+      source: `Udemy ${LANGUAGES[language].label}字幕軌` };
+    return timedCache;
+  }
+
   function cachedVideoDetails(id, preference = 'auto') {
     return detailsCache?.videoId === id && detailsCache.preference === preference ? detailsCache : undefined;
   }
@@ -109,5 +133,7 @@
     return details;
   }
 
-  globalThis.bcePageBridge = { requestTimedText, cachedTimedText, requestVideoDetails, cachedVideoDetails };
+  globalThis.bcePageBridge = {
+    requestTimedText, cachedTimedText, requestYoutubeTranslation, requestUdemyTimedText, requestVideoDetails, cachedVideoDetails,
+  };
 })();
