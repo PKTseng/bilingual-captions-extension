@@ -775,7 +775,7 @@
   function onCaptionShortcut(event) {
     if (event.ctrlKey || event.metaKey || event.isComposing || event.defaultPrevented || !player) return;
     const toggleShortcut = event.altKey && event.code === 'KeyC' && !event.shiftKey;
-    const resizeCaptions = job && !event.altKey && ['+', '-', '0'].includes(event.key);
+    const resizeCaptions = job && !event.altKey && ['+', '-'].includes(event.key);
     if ((!toggleShortcut && !resizeCaptions) || !idFromUrl()) return;
 
     const target = event.composedPath()[0];
@@ -789,8 +789,8 @@
       return;
     }
     const index = FONT_SIZES.indexOf(fontPercent);
-    const next = event.key === '0' ? DEFAULT_FONT_PERCENT : FONT_SIZES[index + (event.key === '+' ? 1 : -1)];
-    if (next !== undefined && next !== fontPercent) void saveFontSize(next);
+    const next = FONT_SIZES[index + (event.key === '+' ? 1 : -1)];
+    if (next !== undefined) void saveFontSize(next);
   }
 
   // Subtitles sit near the bottom of the video, and move up to clear the

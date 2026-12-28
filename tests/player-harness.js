@@ -137,6 +137,11 @@ async function openPlayer(translate = async (text) => '基本 ' + text, live = f
     menuItem: (key) => elements.findLast((el) => el.dataset.key === key),
     display(mode) { changed({ bceCaptionDisplayMode: { newValue: mode } }, 'local'); },
     toggleCaptions() { window.dispatchEvent(Object.assign(new Event('keydown'), { code: 'KeyC', altKey: true })); },
+    press(key) {
+      const event = Object.assign(new Event('keydown', { cancelable: true }), { key });
+      window.dispatchEvent(event);
+      return event;
+    },
     menuSwitch() {
       this.toggle.dispatchEvent(new Event('click'));
       elements.findLast((el) => el.dataset.key === 'switch').dispatchEvent(new Event('click'));
