@@ -1,9 +1,10 @@
-.bce-overlay[hidden], .bce-line[hidden], .bce-notice[hidden], .bce-notice [hidden], .bce-menu[hidden] {
+.bce-overlay[hidden], .bce-line[hidden], .bce-notice[hidden], .bce-notice [hidden], .bce-menu[hidden],
+.bce-vocabulary[hidden], .bce-review[hidden], .bce-review [hidden] {
   display: none !important;
 }
 
 /* The underline marks the pressed state. */
-#movie_player .bce-toggle {
+:is(#movie_player, #player-control-overlay, [data-purpose="shaka-video-player"]) .bce-toggle {
   position: relative;
   box-sizing: border-box;
   width: 48px;
@@ -23,20 +24,27 @@
   transition: opacity 0.1s ease;
 }
 
-#movie_player .bce-toggle-label {
+:is(#player-control-overlay, [data-purpose="shaka-video-player"]) .bce-toggle {
+  flex: none;
+  height: 40px;
+  align-self: center;
+  text-shadow: 0 1px 3px #000;
+}
+
+:is(#movie_player, #player-control-overlay, [data-purpose="shaka-video-player"]) .bce-toggle-label {
   font: 700 13px/1 Arial, sans-serif;
   pointer-events: none;
 }
 
-#movie_player .bce-toggle-source {
+:is(#movie_player, #player-control-overlay, [data-purpose="shaka-video-player"]) .bce-toggle-source {
   font: 600 10px/1.1 Arial, sans-serif;
   pointer-events: none;
 }
 
-#movie_player .bce-toggle-source:empty { display: none; }
+:is(#movie_player, #player-control-overlay, [data-purpose="shaka-video-player"]) .bce-toggle-source:empty { display: none; }
 
 @media (prefers-reduced-motion: no-preference) {
-  #movie_player .bce-toggle-source.bce-waiting {
+  :is(#movie_player, #player-control-overlay, [data-purpose="shaka-video-player"]) .bce-toggle-source.bce-waiting {
     animation: bce-source-pulse 2s ease-in-out infinite;
   }
 }
@@ -46,10 +54,10 @@
   50% { opacity: 0.55; }
 }
 
-#movie_player .bce-toggle:hover { opacity: 1; }
-#movie_player .bce-toggle[aria-pressed="true"] { opacity: 1; }
+:is(#movie_player, #player-control-overlay, [data-purpose="shaka-video-player"]) .bce-toggle:hover { opacity: 1; }
+:is(#movie_player, #player-control-overlay, [data-purpose="shaka-video-player"]) .bce-toggle[aria-pressed="true"] { opacity: 1; }
 
-#movie_player .bce-toggle::after {
+:is(#movie_player, #player-control-overlay, [data-purpose="shaka-video-player"]) .bce-toggle::after {
   content: "";
   position: absolute;
   left: 50%;
@@ -62,13 +70,12 @@
   transition: transform 0.15s ease;
 }
 
-#movie_player .bce-toggle[aria-pressed="true"]::after { transform: translateX(-50%) scaleX(1); }
-#movie_player .bce-toggle:focus-visible { outline: 2px solid #7dd3fc; outline-offset: -4px; border-radius: 6px; }
+:is(#movie_player, #player-control-overlay, [data-purpose="shaka-video-player"]) .bce-toggle[aria-pressed="true"]::after { transform: translateX(-50%) scaleX(1); }
+:is(#movie_player, #player-control-overlay, [data-purpose="shaka-video-player"]) .bce-toggle:focus-visible { outline: 2px solid #7dd3fc; outline-offset: -4px; border-radius: 6px; }
 
 .bce-overlay {
   position: absolute;
-  /* content.js sets --bce-bottom: low when the controls are hidden, just
-     above the progress bar when they show. */
+  /* content.js sets --bce-bottom for the current player. */
   inset: auto 3% var(--bce-bottom, 3%);
   z-index: 61;
   display: flex;
@@ -108,6 +115,7 @@
   box-sizing: border-box;
   width: fit-content;
   max-width: 100%;
+  max-height: var(--bce-caption-max-height, 28vh);
   padding: 4px 10px 5px;
   color: #fff;
   font: 600 calc(clamp(13px, 1.55vw, 24px) * var(--bce-font-scale, 1.25))/1.3 system-ui, sans-serif;
@@ -117,8 +125,21 @@
     -1px 1px 1px #000,
     1px 1px 1px #000,
     0 2px 4px rgb(0 0 0 / 80%);
-  overflow: hidden;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
+
+/* 字幕背景 (content.js sets data-background): a box behind the text keeps it
+   readable over words and graphics in the video image. */
+.bce-card[data-background="shade"],
+.bce-card[data-background="dark"] {
+  border-radius: 6px;
+  box-decoration-break: clone;
+}
+
+.bce-card[data-background="shade"] { background: rgb(0 0 0 / 55%); }
+.bce-card[data-background="dark"] { background: rgb(8 8 8 / 85%); }
 
 .bce-line {
   overflow-wrap: anywhere;
@@ -270,6 +291,186 @@
 
 #movie_player.bce-replaces-native .ytp-caption-window-container { opacity: 0; }
 
+[data-purpose="shaka-video-player"].bce-replaces-native [data-purpose="captions-cue-text"],
+[data-purpose="shaka-video-player"]:has(> .bce-overlay.bce-shown) [data-purpose="captions-cue-text"] {
+  visibility: hidden;
+}
+
+.bce-vocabulary {
+  position: absolute;
+  z-index: 62;
+  top: clamp(8px, 13%, 56px);
+  right: clamp(8px, 2%, 20px);
+  box-sizing: border-box;
+  max-width: calc(100% - 16px);
+  border: 1px solid rgb(225 236 248 / 30%);
+  border-radius: 8px;
+  background: rgb(19 23 31 / 94%);
+  color: #fff;
+  font: 14px/1.4 system-ui, sans-serif;
+  text-align: start;
+  pointer-events: auto;
+}
+
+.bce-vocabulary[open] { width: min(224px, 46%); }
+
+.bce-vocabulary-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 28px;
+  padding: 2px 10px;
+  border-radius: 7px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bce-vocabulary-summary::-webkit-details-marker { display: none; }
+
+.bce-vocabulary-summary::after {
+  content: '';
+  flex: 0 0 5px;
+  height: 5px;
+  margin-inline: 2px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+
+.bce-vocabulary[open] .bce-vocabulary-summary::after { transform: rotate(225deg); }
+.bce-vocabulary-summary:hover { background: rgb(225 236 248 / 12%); }
+.bce-vocabulary-summary:focus-visible,
+.bce-vocabulary-body:focus-visible,
+.bce-vocabulary-pick:focus-visible { outline: 2px solid #7dd3fc; outline-offset: -2px; }
+
+.bce-vocabulary-body {
+  max-height: min(160px, var(--bce-vocabulary-list-height, 24vh));
+  border-top: 1px solid rgb(225 236 248 / 20%);
+  border-radius: 0 0 7px 7px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #91a2b6 transparent;
+}
+
+.bce-vocabulary-detail { padding: 6px 10px; overflow-wrap: anywhere; user-select: text; }
+.bce-vocabulary-detail[hidden] { display: none; }
+.bce-vocabulary-term { display: block; font-weight: 700; }
+.bce-vocabulary-fields {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 3px 8px;
+  margin: 4px 0 0;
+  font-size: 0.92em;
+}
+.bce-vocabulary-fields dt, .bce-vocabulary-status { color: #c7d3df; }
+.bce-vocabulary-fields dd { margin: 0; }
+.bce-vocabulary-status { margin: 4px 0 0; font-size: 0.92em; }
+
+.bce-vocabulary-list { margin: 0; padding: 0; list-style: none; }
+.bce-vocabulary-detail:not([hidden]) + .bce-vocabulary-list:not(:empty),
+.bce-vocabulary-row + .bce-vocabulary-row { border-top: 1px solid rgb(225 236 248 / 12%); }
+.bce-vocabulary-pick {
+  display: block;
+  width: 100%;
+  padding: 5px 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.bce-vocabulary-pick:hover { background: rgb(225 236 248 / 12%); }
+
+.bce-vocabulary.bce-vocabulary-compact { top: 8px; font-size: 13px; }
+.bce-vocabulary-compact .bce-vocabulary-detail,
+.bce-vocabulary-compact .bce-vocabulary-pick { padding-block: 4px; }
+#player-controls > .bce-vocabulary { top: 48px; }
+
+.bce-review {
+  position: absolute;
+  z-index: 71;
+  inset: 4% 4% max(42px, 12%);
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  padding: clamp(8px, 2%, 18px);
+  gap: 8px;
+  border: 1px solid rgb(225 236 248 / 30%);
+  border-radius: 10px;
+  background: #171d27;
+  color: #fff;
+  font: 14px/1.45 system-ui, sans-serif;
+  text-align: start;
+  cursor: auto;
+}
+
+.bce-review-header, .bce-review-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.bce-review-actions { flex-wrap: wrap; justify-content: start; }
+.bce-review-title, .bce-review-subtitle, .bce-review-status { margin: 0; }
+.bce-review-title { font-size: 17px; }
+.bce-review-subtitle { font-size: 14px; }
+.bce-review-status { color: #c7d3df; overflow-wrap: anywhere; }
+
+.bce-review button {
+  min-height: 28px;
+  padding: 3px 9px;
+  border: 1px solid #728398;
+  border-radius: 5px;
+  background: #243142;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.bce-review button:not(:disabled):hover { background: #33475e; }
+.bce-review button:disabled { opacity: 0.65; cursor: default; }
+.bce-review :focus-visible { outline: 2px solid #7dd3fc; outline-offset: 1px; }
+.bce-review-body {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.bce-review-terms, .bce-review-sentences { margin: 0; padding: 0; list-style: none; }
+.bce-review-terms {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 195px), 1fr));
+  gap: 6px;
+}
+
+.bce-review-choice, .bce-review-sentence {
+  display: flex;
+  align-items: start;
+  gap: 8px;
+  box-sizing: border-box;
+  padding: 8px;
+  border-radius: 6px;
+  background: #232e3c;
+  overflow-wrap: anywhere;
+}
+
+.bce-review-choice { height: 100%; cursor: pointer; }
+.bce-review-choice:has(:disabled) { cursor: default; }
+.bce-review-checkbox { flex-shrink: 0; margin: 4px 0 0; accent-color: #7dd3fc; }
+.bce-review-word { min-width: 0; }
+.bce-review-pos { margin-inline-start: 0.5em; color: #c7d3df; }
+.bce-review-meaning, .bce-review-context { display: block; }
+.bce-review-context, .bce-review-sentence-translation { color: #c7d3df; margin-top: 2px; user-select: text; }
+.bce-review-sentence-section { margin-top: 10px; }
+.bce-review-sentence { display: block; margin-top: 6px; user-select: text; }
+.bce-review-sentence-translation { display: block; }
+
 .bce-notice {
   position: absolute;
   z-index: 65;
@@ -282,6 +483,12 @@
   color: #fff;
   font: 13px/1.45 system-ui, sans-serif;
   box-shadow: 0 3px 16px rgb(0 0 0 / 35%);
+}
+
+.bce-vocabulary:not([hidden]) + .bce-notice {
+  right: auto;
+  left: 12px;
+  max-width: min(300px, 43%);
 }
 
 .bce-message { padding-right: 18px; }
@@ -317,7 +524,7 @@
 /* Player menu, modelled on YouTube's settings menu. content.js sets
    --bce-menu-bottom (just above the controls) and --bce-menu-right (lined up
    with the icon). */
-#movie_player .bce-menu {
+:is(#movie_player, #player-controls, [data-purpose="shaka-video-player"]) .bce-menu {
   position: absolute;
   z-index: 72;
   right: var(--bce-menu-right, 12px);
@@ -338,14 +545,20 @@
   scrollbar-width: thin;
 }
 
+#player-controls .bce-menu.bce-embed-menu {
+  top: var(--bce-menu-top, 56px);
+  bottom: auto;
+  max-height: calc(100% - var(--bce-menu-top, 56px) - 12px);
+}
+
 @supports (backdrop-filter: blur(8px)) {
-  #movie_player .bce-menu {
+  :is(#movie_player, #player-controls, [data-purpose="shaka-video-player"]) .bce-menu {
     background: rgb(28 28 28 / 80%);
     backdrop-filter: blur(8px);
   }
 }
 
-#movie_player .bce-menu-item {
+:is(#movie_player, #player-controls, [data-purpose="shaka-video-player"]) .bce-menu-item {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -363,13 +576,13 @@
   cursor: pointer;
 }
 
-#movie_player .bce-menu-item:hover:not(:disabled),
-#movie_player .bce-menu-item:focus-visible {
+:is(#movie_player, #player-controls, [data-purpose="shaka-video-player"]) .bce-menu-item:hover:not(:disabled),
+:is(#movie_player, #player-controls, [data-purpose="shaka-video-player"]) .bce-menu-item:focus-visible {
   background: rgb(255 255 255 / 10%);
 }
 
-#movie_player .bce-menu-item:focus-visible { outline: 2px solid #7dd3fc; outline-offset: -2px; }
-#movie_player .bce-menu-item:disabled { opacity: 0.5; cursor: default; }
+:is(#movie_player, #player-controls, [data-purpose="shaka-video-player"]) .bce-menu-item:focus-visible { outline: 2px solid #7dd3fc; outline-offset: -2px; }
+:is(#movie_player, #player-controls, [data-purpose="shaka-video-player"]) .bce-menu-item:disabled { opacity: 0.5; cursor: default; }
 
 .bce-menu-label {
   flex: 1 1 auto;
@@ -408,7 +621,7 @@
 .bce-menu-prev { margin-right: -4px; }
 
 /* A sub-page's header row leads back to the main page. */
-#movie_player .bce-menu-back {
+:is(#movie_player, #player-controls, [data-purpose="shaka-video-player"]) .bce-menu-back {
   margin: -8px 0 8px;
   padding-top: 4px;
   border-bottom: 1px solid rgb(255 255 255 / 20%);
@@ -503,6 +716,8 @@
 .bce-toggle:not([data-bce]),
 .bce-overlay:not([data-bce]),
 .bce-notice:not([data-bce]),
+.bce-vocabulary:not([data-bce]),
+.bce-review:not([data-bce]),
 .bce-menu:not([data-bce]) {
   display: none !important;
 }

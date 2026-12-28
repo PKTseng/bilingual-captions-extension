@@ -21,6 +21,65 @@ function bridgeWith(timed, details = {}) {
 
 const aiTier = () => ({ [settings.SETTINGS_KEY]: { tier: 'ai' } });
 
+test('timed playback hides music markers in both subtitle lines', async () => {
+  const cues = [
+    { start: 0, end: 2, text: '[Music]' },
+    { start: 2, end: 4, text: '［音樂］ Hello.' },
+  ];
+  const session = await openPlayer(async () => '[音樂] 你好。', false, {}, bridgeWith({ cues, language: 'en' }));
+  session.toggleCaptions();
+  await flush();
+  assert.equal(session.original.textContent, '');
+  assert.equal(session.line.textContent, '');
+  session.go(2);
+  await flush();
+  assert.equal(session.original.textContent, 'Hello.');
+  assert.equal(session.line.textContent, '你好。');
+});
+
+test('timed playback hides other bracketed sound annotations', async () => {
+  const cues = [
+    { start: 0, end: 2, text: '[laughter]' },
+    { start: 2, end: 4, text: '[Applause] Thank you.' },
+  ];
+  const session = await openPlayer(async () => '[掌聲] 謝謝。', false, {}, bridgeWith({ cues, language: 'en' }));
+  session.toggleCaptions();
+  await flush();
+  assert.equal(session.original.textContent, '');
+  assert.equal(session.line.textContent, '');
+  session.go(2);
+  await flush();
+  assert.equal(session.original.textContent, 'Thank you.');
+  assert.equal(session.line.textContent, '謝謝。');
+});
+
+test('live CC keeps dialogue alongside a music marker', async () => {
+  const session = await openPlayer(undefined, true);
+  session.say('[Music] Hello.');
+  session.toggleCaptions();
+  await flush();
+  session.play(250);
+  await flush();
+  assert.equal(session.original.textContent, 'Hello.');
+  assert.equal(session.line.textContent, '基本 Hello.');
+});
+
+test('live CC translates clean text and displays the translation without formatting tags', async () => {
+  const inputs = [];
+  const session = await openPlayer(async (text) => {
+    inputs.push(text);
+    return '使用<b>簡單的英文</b>。';
+  }, true);
+  session.say('Use</b> <b>simple English.');
+  session.toggleCaptions();
+  await flush();
+  session.play(250);
+  await flush();
+  assert.equal(session.original.textContent, 'Use simple English.');
+  assert.deepEqual(inputs, ['Use simple English.']);
+  assert.equal(session.line.textContent, '使用簡單的英文。');
+});
+
 for (const live of [false, true]) {
   test(`a held Korean ${live ? 'live' : 'timed'} caption receives its delayed translation as playback continues`, async () => {
     const cues = [
@@ -53,7 +112,7 @@ for (const live of [false, true]) {
   });
 }
 
-test('live Korean CC can finish translating while the next sentence is still being spoken', async () => {
+test('live Korean CC clears the previous sentence while the next one accumulates', async () => {
   const session = await openPlayer(undefined, true, { bceSourceLanguage: 'ko', ...aiTier() });
   session.say('첫 문장입니다.');
   session.toggleCaptions();
@@ -64,11 +123,23 @@ test('live Korean CC can finish translating while the next sentence is still bei
   await flush();
   session.respond();
   await flush();
-  assert.equal(session.original.textContent, '첫 문장입니다.');
-  assert.equal(session.line.textContent, 'AI 첫 문장입니다.');
+  assert.equal(session.overlay.hidden, true);
   session.say('두 번째 문장입니다.');
   await flush();
+  assert.equal(session.overlay.hidden, false);
   assert.equal(session.line.textContent, 'AI 두 번째 문장입니다.');
+});
+
+test('live CC displays only the current sentence when the same caption contains the previous one', async () => {
+  const session = await openPlayer(undefined, true, { bceSourceLanguage: 'en' });
+  session.say('First sentence. Next');
+  session.toggleCaptions();
+  await flush();
+  assert.equal(session.overlay.hidden, true);
+  session.say('First sentence. Next sentence.');
+  await flush();
+  assert.equal(session.original.textContent, 'Next sentence.');
+  assert.equal(session.line.textContent, '基本 Next sentence.');
 });
 
 for (const hover of [false, true]) {
@@ -237,7 +308,8 @@ test('Korean collaboration captions distinguish transcendence goals from duratio
   for (const [tier, title, text, expected] of [
     ['basic', game, line, expanded],
     ['ai', game, line, expanded],
-    ['basic', game, line + ' 기절은 6초 동안 지속됩니다.', expanded + ' 기절은 6초 동안 지속됩니다.'],
+    ['basic', game, '6초 아닌 분들은 6초 12초 달릴까 고민하세요. 기절은 6초 동안 지속됩니다.',
+      '초월 6단계 아닌 분들은 초월 6단계나 초월 12단계까지 올릴까 고민하세요. 기절은 6초 동안 지속됩니다.'],
     ['basic', game, '6초 뒤에 달리고 12초 동안 기다려요.', '6초 뒤에 달리고 12초 동안 기다려요.'],
     ['basic', '달리기 연습', line, line],
   ]) {

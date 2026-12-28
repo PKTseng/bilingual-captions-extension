@@ -1,0 +1,35 @@
+.bce-article-widget {
+  all: initial !important;
+  position: fixed !important;
+  z-index: 2147483647 !important;
+  display: block !important;
+  top: var(--bce-article-top, calc(50% - 24px)) !important;
+  right: var(--bce-article-right, 16px) !important;
+  left: var(--bce-article-left, auto) !important;
+  color-scheme: dark !important;
+  color: #f8fafc !important;
+  font: 14px/1.45 system-ui, sans-serif !important;
+}
+
+.bce-article-translation {
+  display: block;
+  margin-block: 0.4em 0.9em;
+  padding-inline-start: 0.75em;
+  border-inline-start: 2px solid currentColor;
+  font-weight: 400;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+[data-bce-article-source-hidden] {
+  display: none !important;
+}
+
+.bce-article-translation.bce-article-translation-only {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-weight: inherit;
+  line-height: inherit;
+}

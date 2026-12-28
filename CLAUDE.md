@@ -13,8 +13,8 @@ YouTube 原文（英文、日文、韓文、泰文）／繁中雙字幕的 Chrom
 | `transcript.js` | content script | 行狀 cue → 整句 cue（`sentenceCues`）、讀取／打開 YouTube 逐字稿面板 | `globalThis.bceTranscript` |
 | `page-bridge.js` | content script | 與 `page-hook.js` 的 postMessage 通道、字幕軌與影片資訊快取 | `globalThis.bcePageBridge` |
 | `settings.js` | content script、背景程式（`importScripts`）、設定頁 | 翻譯等級、模型、詞彙表、修正自動字幕、整部預翻的預設值與合併（`mergeSettings`）、詞彙表解析、組 chat completions 請求（純函式） | `globalThis.bceSettings` |
-| `ai-translator.js` | content script、設定頁 | 分批 AI 翻譯器，介面同內建 `Translator`（`translate`／`destroy`，另有 `kind: 'ai'`、`prefetch`、`sourceOf`），每批從注入的 `getContext` 讀語言／影片資訊／詞彙表，經注入的 `send` 交給背景程式 | `globalThis.bceAiTranslator` |
-| `translation-store.js` | content script、設定頁 | 把 AI 譯文（與修正後的原文）依影片＋模型存進 `chrome.storage.local`（延遲合併寫入、超過 300 筆刪最舊）、統計與清除 | `globalThis.bceTranslationStore` |
+| `ai-translator.js` | content script、設定頁 | 分批 AI 翻譯器，介面同內建 `Translator`（`translate`／`destroy`，另有 `kind: 'ai'`、`prefetch`、`sourceOf`），每批從注入的 `getContext` 讀語言／影片資訊／詞彙表，經注入的 `send` 交給背景程式；自動字幕會先整部通讀一次（scan，從 `getTranscript` 讀全文），把辨識錯誤與專有名詞清單附在之後每一批 | `globalThis.bceAiTranslator` |
+| `translation-store.js` | content script、設定頁 | 把 AI 譯文（與修正後的原文、整部通讀的結果 `scan`）依影片＋模型存進 `chrome.storage.local`（延遲合併寫入、超過 300 筆刪最舊）、統計與清除 | `globalThis.bceTranslationStore` |
 | `usage.js` | 背景程式（`importScripts`）、設定頁、工具列小視窗 | 按月累計 OpenRouter 回報的 AI 費用與 token（`bceUsage`）、判斷是否超過每月上限、格式化（純函式） | `globalThis.bceUsage` |
 | `content.js` | content script | 主程式：UI、字幕渲染、`job` 狀態機、原文語言、翻譯（依等級建立翻譯器、AI 失敗退回內建、整部預翻）、回應工具列小視窗、事件綁定 | 無（最後載入） |
 | `background.js` | service worker | 讀 API key（設定頁或本機 `.env`）、代為呼叫 OpenRouter、記錄用量並在超過每月上限時回 `budget` | 只透過 `chrome.runtime` 訊息溝通 |
