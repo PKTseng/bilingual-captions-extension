@@ -80,6 +80,7 @@
         "languages.js",
         "settings.js",
         "ai-translator.js",
+        "word-bold.js",
         "article-translator.js"
       ],
       "css": [
