@@ -261,6 +261,26 @@
     };
   }
 
+  const isFlexOrGrid = (element) => /flex|grid/.test(getComputedStyle(element).display);
+
+  // A sibling of the source would become its own grid or flex item with an
+  // arbitrary size, so in those layouts the translation goes inside the source.
+  const belongsInside = (element) => element.matches(INLINE_RESULT) || isFlexOrGrid(element.parentNode);
+
+  // When the source itself lays out its children in a row (an icon and a label),
+  // the translation goes below the text, in the child that holds it.
+  function textContainer(element) {
+    let container = element;
+    while (isFlexOrGrid(container)) {
+      const child = [...container.children]
+        .filter((item) => !item.matches(OMIT) && item.textContent.trim())
+        .sort((a, b) => b.textContent.length - a.textContent.length)[0];
+      if (!child) break;
+      container = child;
+    }
+    return container;
+  }
+
   function insertTranslation(element, text) {
     const result = document.createElement('span');
     result.className = 'bce-article-translation';
@@ -268,12 +288,14 @@
     result.translate = false;
     result.textContent = text;
     result.style.fontSize = getComputedStyle(element).fontSize;
-    if (element.matches(INLINE_RESULT)) {
-      element.insertBefore(result, element.querySelector(':scope > ul, :scope > ol'));
+    const inside = belongsInside(element);
+    if (inside) {
+      const container = textContainer(element);
+      container.insertBefore(result, container.querySelector(':scope > ul, :scope > ol'));
     } else {
       element.after(result);
     }
-    return result;
+    return { element, result, inside };
   }
 
   function hideSource(element) {
@@ -302,20 +324,21 @@
 
   function setTranslationDisplay(entry, translationOnly) {
     if (translationOnly === Boolean(entry.restoreSource)) return;
-    const { element, result } = entry;
+    const { element, result, inside } = entry;
     if (translationOnly) {
       entry.restoreSource = hideSource(element);
-      if (!element.matches(INLINE_RESULT)) element.prepend(result);
+      if (!inside) element.prepend(result);
     } else {
       entry.restoreSource();
       entry.restoreSource = undefined;
-      if (!element.matches(INLINE_RESULT)) element.after(result);
+      if (!inside) element.after(result);
     }
     result.classList.toggle('bce-article-translation-only', translationOnly);
   }
 
   function mount() {
     const { SETTINGS_KEY, mergeSettings, parseGlossary, describeTier, describeAiError } = globalThis.bceSettings;
+    const { BOLD_KEY, mergeBold, createWordBolder } = globalThis.bceWordBold;
     let settings = mergeSettings();
     const host = document.createElement('div');
     host.className = 'bce-article-widget';
@@ -327,7 +350,7 @@
         box-sizing: border-box; font: inherit; font-weight: 500; color: inherit;
         border: 1px solid transparent; cursor: pointer;
       }
-      button:focus-visible, .display-mode:focus-visible { outline: 2px solid #665c52; outline-offset: 2px; }
+      button:focus-visible, .display-mode:focus-visible, .bold input:focus-visible { outline: 2px solid #665c52; outline-offset: 2px; }
       .handle {
         position: relative; display: grid; place-items: center; inline-size: 48px; block-size: 48px;
         padding: 0; border-radius: 50%; background: #1e1d1b; border-color: #726d67;
@@ -395,6 +418,14 @@
       }
       .settings:hover { color: var(--panel-muted); }
       .status:empty { margin: 0; }
+      .bold {
+        margin-block-start: 12px; padding-block-start: 8px; border-block-start: 1px solid var(--panel-line);
+        font-size: 13px;
+      }
+      .bold label { display: flex; align-items: center; justify-content: space-between; min-block-size: 36px; }
+      .bold label[hidden] { display: none; }
+      .bold-all { color: var(--panel-muted); }
+      .bold input { inline-size: 18px; block-size: 18px; margin: 0; accent-color: var(--panel-ink); }
       @media (prefers-reduced-motion: reduce) {
         .handle, .panel, .panel:not([inert]) { transition: none; transform: none; }
       }
@@ -450,6 +481,11 @@
     options.type = 'button';
     const status = add(panel, 'p', 'status', '');
     status.setAttribute('role', 'status');
+    const boldSection = add(panel, 'div', 'bold', '');
+    const boldEnabled = add(add(boldSection, 'label', '', '字首加粗'), 'input', 'bold-enabled', '');
+    const boldAllLabel = add(boldSection, 'label', 'bold-all', 'the、of、to 等字也加粗');
+    const boldAll = add(boldAllLabel, 'input', 'bold-function-words', '');
+    boldEnabled.type = boldAll.type = 'checkbox';
     document.documentElement.append(host);
 
     const margin = 8;
@@ -586,14 +622,35 @@
     }
     window.navigation?.addEventListener('currententrychange', syncPage);
 
+    const wordBolder = createWordBolder({
+      findRoot: () => findArticle()?.root ?? null, isVisible, blocks: BLOCK, omit: OMIT,
+    });
+    let bold;
+    function applyBold(value) {
+      bold = mergeBold(value);
+      boldEnabled.checked = bold.enabled;
+      boldAll.checked = bold.functionWords;
+      boldAllLabel.hidden = !bold.enabled;
+      wordBolder.update(bold);
+    }
+    for (const input of [boldEnabled, boldAll]) {
+      input.addEventListener('change', () => {
+        applyBold({ enabled: boldEnabled.checked, functionWords: boldAll.checked });
+        chrome.storage.local.set({ [BOLD_KEY]: bold }).catch(() => {});
+      });
+    }
+
     let settingsChanged = false;
-    const preferences = chrome.storage.local.get(SETTINGS_KEY).then((stored) => {
+    const preferences = chrome.storage.local.get([SETTINGS_KEY, BOLD_KEY]).then((stored) => {
+      if (!bold) applyBold(stored[BOLD_KEY]);
       if (settingsChanged) return;
       settings = mergeSettings(stored[SETTINGS_KEY]);
       updateActions();
     }).catch(() => {});
     chrome.storage.onChanged.addListener((changes, area) => {
-      if (area !== 'local' || !changes[SETTINGS_KEY]) return;
+      if (area !== 'local') return;
+      if (changes[BOLD_KEY]) applyBold(changes[BOLD_KEY].newValue);
+      if (!changes[SETTINGS_KEY]) return;
       settingsChanged = true;
       const previous = settings;
       settings = mergeSettings(changes[SETTINGS_KEY].newValue);
@@ -686,7 +743,7 @@
             signal.throwIfAborted();
           }
           if (text !== source) {
-            const entry = { element, result: insertTranslation(element, text) };
+            const entry = insertTranslation(element, text);
             results.push(entry);
             setTranslationDisplay(entry, displayMode.value === 'translation-only');
           }

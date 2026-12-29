@@ -7,7 +7,10 @@ const { Element, deferred, flush } = require('./player-harness');
 
 const { js: articleScripts } = require('../manifest.json').content_scripts.find(({ js }) => js.includes('article-translator.js'));
 
-async function openArticle(paragraphs, { send, local, settings, fontSizes = [] } = {}) {
+// Objects from the vm context have other prototypes; compare them as data.
+const plain = (value) => JSON.parse(JSON.stringify(value));
+
+async function openArticle(paragraphs, { send, local, settings, bold, rootDisplay = 'block', fontSizes = [] } = {}) {
   const elements = [];
   function inlineNode(part) {
     if (typeof part === 'string') return { nodeType: 3, data: part };
@@ -20,6 +23,7 @@ async function openArticle(paragraphs, { send, local, settings, fontSizes = [] }
   function createArticle(texts) {
     const root = new Element();
     root.isConnected = true;
+    root.style.display = rootDisplay;
     root.getClientRects = () => root.isConnected && !root.hidden ? [1] : [];
     root.closest = () => ({ getAttribute: () => 'en' });
     const blocks = texts.map((part, index) => {
@@ -63,6 +67,8 @@ async function openArticle(paragraphs, { send, local, settings, fontSizes = [] }
   };
   document.createElementNS = () => new Element();
   const sent = [];
+  const saved = [];
+  const boldUpdates = [];
   let changeSettings;
   const window = new EventTarget();
   window.location = new URL('https://example.com/old-article');
@@ -73,19 +79,28 @@ async function openArticle(paragraphs, { send, local, settings, fontSizes = [] }
   };
   const context = vm.createContext({
     document, window, AbortController, DOMException, Element, setTimeout,
-    getComputedStyle: (element) => ({ fontSize: element.style.fontSize, visibility: 'visible' }),
+    getComputedStyle: (element) => ({
+      fontSize: element.style.fontSize, display: element.style.display ?? 'block', visibility: 'visible',
+    }),
     CSSStyleSheet: class { replaceSync() {} }, ResizeObserver: class { observe() {} },
     Translator: local && { create: local },
     chrome: {
       runtime: { sendMessage: async (message) => { sent.push(message); return send(message); } },
       storage: {
-        local: { get: async () => ({ bceSettings: settings }) },
+        local: {
+          get: async () => ({ bceSettings: settings, bceArticleLead: bold }),
+          set: async (items) => { saved.push(items); },
+        },
         onChanged: { addListener: (listener) => { changeSettings = listener; } },
       },
     },
   });
   for (const script of articleScripts) {
     vm.runInContext(fs.readFileSync(require.resolve(`../${script}`), 'utf8'), context, { filename: script });
+    // The highlighting itself needs a real browser; record what it is told.
+    if (script === 'word-bold.js') {
+      context.bceWordBold.createWordBolder = () => ({ update: (value) => boldUpdates.push(plain(value)) });
+    }
   }
   const find = (selector) => elements.find(selector);
   const click = (element) => {
@@ -95,7 +110,7 @@ async function openArticle(paragraphs, { send, local, settings, fontSizes = [] }
   click(find((element) => element.className === 'handle'));
   await flush();
   return {
-    find, click, sent, navigate,
+    find, click, sent, saved, navigate,
     selectDisplay: (value) => {
       const select = find((element) => element.className === 'display-mode');
       assert.ok(select, 'article panel has a display mode selector');
@@ -115,6 +130,8 @@ async function openArticle(paragraphs, { send, local, settings, fontSizes = [] }
       return previous;
     },
     changeSettings: (newValue) => changeSettings({ bceSettings: { newValue } }, 'local'),
+    changeBold: (newValue) => changeSettings({ bceArticleLead: { newValue } }, 'local'),
+    boldUpdates,
     translations: (article = root) => article.children.filter((element) => element.className === 'bce-article-translation')
       .map((element) => element.textContent),
     inlineTranslations: () => root.children.flatMap((element) => element.children)
@@ -503,6 +520,49 @@ test('each article translation uses the font size of its source block', async ()
     && element.textContent === text);
   assert.equal(result('第一段譯文').style.fontSize, '22px');
   assert.equal(result('第二段譯文').style.fontSize, '18px');
+});
+
+for (const rootDisplay of ['grid', 'flex']) {
+  test(`translations stay inside their paragraph when the article is a ${rootDisplay} container`, async () => {
+    const article = await openArticle([longParagraphs[0]], {
+      rootDisplay, local: async () => ({ translate: async () => '繁中譯文', destroy() {} }),
+    });
+    article.click(article.find((element) => element.textContent === 'Chrome 本機翻譯'));
+    await flush();
+    assert.deepEqual(article.translations(), [], 'no extra grid or flex item');
+    assert.deepEqual(article.inlineTranslations(), ['繁中譯文']);
+
+    article.selectDisplay('translation-only');
+    article.selectDisplay('bilingual');
+    assert.deepEqual(article.translations(), []);
+    assert.deepEqual(article.inlineTranslations(), ['繁中譯文']);
+  });
+}
+
+test('the word-bold switch is off by default, and its setting is saved and follows other tabs', async () => {
+  const article = await openArticle([longParagraphs[0]]);
+  const enabled = article.find((element) => element.className === 'bold-enabled');
+  assert.equal(enabled.checked, false);
+
+  enabled.checked = true;
+  enabled.dispatchEvent(new Event('change'));
+  assert.deepEqual(article.boldUpdates.at(-1), { enabled: true, functionWords: false });
+  assert.deepEqual(plain(article.saved), [{ bceArticleLead: { enabled: true, functionWords: false } }]);
+
+  const all = article.find((element) => element.className === 'bold-function-words');
+  all.checked = true;
+  all.dispatchEvent(new Event('change'));
+  assert.deepEqual(plain(article.saved.at(-1)), { bceArticleLead: { enabled: true, functionWords: true } });
+
+  article.changeBold({ enabled: false });
+  assert.equal(enabled.checked, false);
+  assert.deepEqual(article.boldUpdates.at(-1), { enabled: false, functionWords: false });
+});
+
+test('a saved word-bold setting applies when the article opens', async () => {
+  const article = await openArticle([longParagraphs[0]], { bold: { enabled: true } });
+  assert.deepEqual(article.boldUpdates, [{ enabled: true, functionWords: false }]);
+  assert.equal(article.find((element) => element.className === 'bold-enabled').checked, true);
 });
 
 test('recognizes unlabelled English articles and respects a declared non-English language', () => {

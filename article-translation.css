@@ -21,6 +21,12 @@
   overflow-wrap: anywhere;
 }
 
+/* Highlights cannot change font-weight; same-colour shadows on both sides
+   thicken the letters without moving the text. */
+::highlight(bce-word) {
+  text-shadow: 0.03em 0 0 currentColor, -0.03em 0 0 currentColor;
+}
+
 [data-bce-article-source-hidden] {
   display: none !important;
 }
