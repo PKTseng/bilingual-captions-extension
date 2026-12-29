@@ -385,6 +385,7 @@ test('a manual game glossary applies to the current video and clears on navigati
   assert.ok(session.line.textContent.includes('죽음의 일격'));
   const previousBatches = session.payloads.length;
   session.navigate('another-video');
+  session.toggleCaptions();
   await flush();
   assert.ok(session.payloads.length > previousBatches, 'the next video translates the repeated line again');
   assert.equal(glossary(), undefined);

@@ -73,8 +73,10 @@
   // watched on, and seeking anywhere then needs no wait.
   const PREFETCH_AFTER_MS = 60000;
   let tier = 'basic';
-  const ENABLED_KEY = 'bceCaptionsEnabled';
-  let captionsEnabled;
+  // The captions switch covers one video: this tab's sessionStorage keeps the
+  // id of the last video they were turned on for, so a reload keeps them on.
+  const ENABLED_VIDEO_KEY = 'bceEnabledVideo';
+  let captionsEnabled = false;
   let preferencesReady = false;
   // Infinity after a start attempt, unless the player's caption sources are still loading.
   let nextStartAt = 0;
@@ -332,7 +334,7 @@
 
   function mainPage() {
     const onOff = menuItem('switch', '雙語字幕', toggleCaptions,
-      { role: 'menuitemcheckbox', checked: Boolean(captionsEnabled), disabled: !preferencesReady });
+      { role: 'menuitemcheckbox', checked: captionsEnabled, disabled: !preferencesReady });
     onOff.append(glyph('bce-menu-switch'));
     const vocabularySwitch = menuItem('vocabulary-switch', '單字功能', toggleVocabulary,
       { role: 'menuitemcheckbox', checked: Boolean(vocabularyEnabled), disabled: !preferencesReady });
@@ -707,7 +709,7 @@
   }
 
   function updateToggle() {
-    toggle.setAttribute('aria-pressed', String(Boolean(captionsEnabled)));
+    toggle.setAttribute('aria-pressed', String(captionsEnabled));
     updateSourceIndicator();
     updateMenu();
   }
@@ -922,7 +924,7 @@
     event.stopPropagation();
     if (toggleShortcut) {
       // Start within the key press so Chrome can download the translation model.
-      if (!event.repeat) void toggleCaptions();
+      if (!event.repeat) toggleCaptions();
       return;
     }
     const index = FONT_SIZES.indexOf(fontPercent);
@@ -969,6 +971,23 @@
     overlay.style.setProperty('--bce-bottom', `${bottom}px`);
   }
 
+  function enabledVideo() {
+    try {
+      return sessionStorage.getItem(ENABLED_VIDEO_KEY);
+    } catch {
+      return null; // Site data is blocked: the switch lasts until the video changes.
+    }
+  }
+
+  function rememberEnabled(enabled) {
+    try {
+      if (enabled) sessionStorage.setItem(ENABLED_VIDEO_KEY, videoId);
+      else sessionStorage.removeItem(ENABLED_VIDEO_KEY);
+    } catch {
+      // Site data is blocked (see enabledVideo).
+    }
+  }
+
   function syncPage() {
     if (retired) return;
     const nextId = idFromUrl();
@@ -976,6 +995,7 @@
     if (nextId !== videoId || nextPlayer !== player) {
       closeMenu(false);
       closeReview(false);
+      if (nextId !== videoId) captionsEnabled = Boolean(nextId) && enabledVideo() === nextId;
       stop();
       if (nextId !== videoId) {
         reviewProgress = undefined;
@@ -2339,7 +2359,6 @@
       vocabularyRead += 1;
       if (videoId && videoId === idFromUrl()) renderVocabulary(changes[VOCABULARY_KEY].newValue);
     }
-    if (changes[ENABLED_KEY]) applyEnabled(changes[ENABLED_KEY].newValue === true);
     if (changes[DISPLAY_MODE_KEY]) applyDisplayMode(changes[DISPLAY_MODE_KEY].newValue);
     if (changes[FONT_SIZE_KEY]) applyFontSize(changes[FONT_SIZE_KEY].newValue);
     if (changes[BACKGROUND_KEY]) applyBackground(changes[BACKGROUND_KEY].newValue);
@@ -2371,7 +2390,7 @@
   async function loadPreferences() {
     try {
       const stored = await chrome.storage.local.get([
-        SETTINGS_KEY, FONT_SIZE_KEY, BACKGROUND_KEY, DISPLAY_MODE_KEY, ENABLED_KEY, SOURCE_LANGUAGE_KEY, VOCABULARY_ENABLED_KEY,
+        SETTINGS_KEY, FONT_SIZE_KEY, BACKGROUND_KEY, DISPLAY_MODE_KEY, SOURCE_LANGUAGE_KEY, VOCABULARY_ENABLED_KEY,
       ]);
       if (retired) return;
       applyDisplayMode(stored[DISPLAY_MODE_KEY]);
@@ -2380,7 +2399,6 @@
       // No job runs yet, so this only records the choice.
       applySourcePreference(stored[SOURCE_LANGUAGE_KEY]);
       settings = mergeSettings(stored[SETTINGS_KEY]);
-      captionsEnabled ??= stored[ENABLED_KEY] === true;
       if (vocabularyEnabled === undefined) applyVocabularyEnabled(stored[VOCABULARY_ENABLED_KEY] === true);
       updateVocabularyVisibility();
       if (settings.tier !== tier) void switchTier(settings.tier);
@@ -2471,8 +2489,9 @@
   }
 
   function applyEnabled(enabled) {
-    if (enabled === captionsEnabled) return;
+    if (!videoId || enabled === captionsEnabled) return;
     captionsEnabled = enabled;
+    rememberEnabled(enabled);
     updateVocabularyVisibility();
     nextStartAt = 0;
     if (enabled) {
@@ -2483,15 +2502,9 @@
     }
   }
 
-  async function toggleCaptions() {
+  function toggleCaptions() {
     if (retired || !preferencesReady) return;
-    const enabled = !captionsEnabled;
-    applyEnabled(enabled);
-    try {
-      await chrome.storage.local.set({ [ENABLED_KEY]: enabled });
-    } catch {
-      setPassingNotice('無法儲存雙語字幕開關，這次選擇僅在本頁生效。');
-    }
+    applyEnabled(!captionsEnabled);
   }
 
   // Runs within the key press or click that turned captions on (no await
@@ -2643,11 +2656,11 @@
     }
   });
 
-  // What the toolbar popup shows for this tab.
+  // What the toolbar popup shows for this tab (also the reply to its switch).
   function statusReport() {
     return {
       videoId: idFromUrl(),
-      enabled: Boolean(captionsEnabled),
+      enabled: captionsEnabled,
       running: Boolean(job),
       source: job?.source ?? importedSource,
       language: job?.language,
@@ -2657,7 +2670,9 @@
   }
 
   function onRuntimeMessage(msg, _sender, sendResponse) {
-    if (retired || msg?.type !== 'bce-status' || (msg.embedded && (!embedVideoId || !player))) return;
+    if (retired || !['bce-status', 'bce-set-enabled'].includes(msg?.type)
+      || (msg.embedded && (!embedVideoId || !player))) return;
+    if (msg.type === 'bce-set-enabled') applyEnabled(msg.enabled === true);
     sendResponse(statusReport());
   }
 

@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const settings = require('../settings.js');
 const store = require('../translation-store.js');
-const { Element, flush, deferred, openPlayer } = require('./player-harness.js');
+const { Element, flush, deferred, openPlayer, captionsOn } = require('./player-harness.js');
 
 test('an embedded player can open bilingual captions with its YouTube translation track', async () => {
   const controls = new Element();
@@ -49,7 +49,7 @@ test('an embedded player can open bilingual captions with its YouTube translatio
   assert.equal(session.line.textContent, '');
   session.go(2.5);
   assert.equal(session.line.textContent, '哈囉');
-  session.enabledFromOtherTab(false);
+  session.popupSwitch(false);
   assert.equal(session.playingCaptions(), false);
   assert.equal(ccOn, false);
 });
@@ -68,34 +68,59 @@ async function playerSession(translate, live = false, stored = {}) {
   return session;
 }
 
-test('only a manual toggle changes the saved preference across navigation and fresh sessions', async () => {
-  const stored = {};
-  const first = await openPlayer(undefined, false, stored);
-  assert.equal(first.playingCaptions(), false);
-  first.menuSwitch();
-  assert.equal(first.playingCaptions(), true);
-  first.navigate('silent');
-  assert.equal(first.playingCaptions(), false);
-  first.navigate('next');
-  assert.equal(first.playingCaptions(), true);
-  const reopened = await openPlayer(undefined, false, stored);
-  assert.equal(reopened.playingCaptions(), true);
-  reopened.navigate('silent');
-  reopened.toggleCaptions();
-  reopened.navigate('next');
-  assert.equal(reopened.playingCaptions(), false);
+test('turning captions on covers only the current video', async () => {
+  const session = await openPlayer();
+  assert.equal(session.playingCaptions(), false);
+  session.menuSwitch();
+  assert.equal(session.playingCaptions(), true);
+  session.navigate('next');
+  assert.equal(session.playingCaptions(), false);
+  assert.equal(session.status().enabled, false);
+  assert.equal(session.toggle.getAttribute('aria-pressed'), 'false');
+  session.toggleCaptions();
+  assert.equal(session.playingCaptions(), true);
+});
+
+test('reloading or returning to the video keeps its captions on until they are turned off', async () => {
+  const tab = {};
+  const first = await openPlayer(undefined, false, {}, { tab });
+  first.toggleCaptions();
+  const reloaded = await openPlayer(undefined, false, {}, { tab });
+  assert.equal(reloaded.playingCaptions(), true);
+  reloaded.navigate('next');
+  assert.equal(reloaded.playingCaptions(), false);
+  reloaded.navigate('test');
+  assert.equal(reloaded.playingCaptions(), true);
+  reloaded.toggleCaptions();
+  assert.equal((await openPlayer(undefined, false, {}, { tab })).playingCaptions(), false);
+});
+
+test('new tabs start with captions off, also when an older version saved them as on', async () => {
+  const stored = { bceCaptionsEnabled: true };
+  (await openPlayer(undefined, false, stored)).toggleCaptions();
   assert.equal((await openPlayer(undefined, false, stored)).playingCaptions(), false);
 });
 
-test('other tabs follow both changes to the caption switch', async () => {
+test('captions still work for the current video when the tab storage is blocked', async () => {
+  const blocked = () => { throw new Error('SecurityError'); };
+  const session = await openPlayer(undefined, false, {},
+    { sessionStorage: { getItem: blocked, setItem: blocked, removeItem: blocked } });
+  session.toggleCaptions();
+  assert.equal(session.playingCaptions(), true);
+  session.navigate('next');
+  assert.equal(session.playingCaptions(), false);
+});
+
+test('the toolbar popup switches the captions of the current video', async () => {
   const session = await openPlayer();
   session.readyState(0);
-  session.enabledFromOtherTab(true);
+  assert.equal(session.popupSwitch(true).enabled, true);
   assert.equal(session.playingCaptions(), false);
   session.readyState(4);
   assert.equal(session.playingCaptions(), true);
-  session.enabledFromOtherTab(false);
+  assert.equal(session.popupSwitch(false).enabled, false);
   assert.equal(session.playingCaptions(), false);
+  session.popupSwitch(true);
   session.navigate('next');
   assert.equal(session.playingCaptions(), false);
 });
@@ -112,8 +137,8 @@ for (const state of ['downloadable', 'downloading', 'available']) {
         return { translate: async (s) => '本機 ' + s, destroy() {} };
       },
     };
-    const session = await openPlayer(undefined, false, { bceCaptionsEnabled: true },
-      { Translator, navigator: { userActivation: activation } });
+    const session = await openPlayer(undefined, false, {},
+      { tab: captionsOn(), Translator, navigator: { userActivation: activation } });
     if (state !== 'available') {
       assert.equal(creates, 0);
       assert.equal(session.playingCaptions(), true);
@@ -132,7 +157,7 @@ for (const state of ['downloadable', 'downloading', 'available']) {
 test('switching from AI to basic offers the model download and turning off cancels it', async () => {
   let creates = 0;
   const Translator = { availability: async () => 'downloadable', create() { creates++; } };
-  const session = await openPlayer(undefined, false, { bceCaptionsEnabled: true, bceSettings: { tier: 'ai' } }, { Translator });
+  const session = await openPlayer(undefined, false, { bceSettings: { tier: 'ai' } }, { tab: captionsOn(), Translator });
   session.select('basic');
   await flush();
   assert.equal(creates, 0);
@@ -145,8 +170,8 @@ test('switching from AI to basic offers the model download and turning off cance
 
 test('a late availability check cannot show the download prompt in original-only mode', async () => {
   const check = deferred();
-  const session = await openPlayer(undefined, false, { bceCaptionsEnabled: true },
-    { Translator: { availability: () => check.promise } });
+  const session = await openPlayer(undefined, false, {},
+    { tab: captionsOn(), Translator: { availability: () => check.promise } });
   session.display('original');
   check.resolve('downloadable');
   await flush();

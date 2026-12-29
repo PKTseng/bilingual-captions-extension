@@ -59,6 +59,8 @@ function deferred() {
 async function openPlayer(translate = async (text) => '基本 ' + text, live = false, stored = {}, browser = {}) {
   const elements = [];
   const document = new EventTarget();
+  // This tab's sessionStorage; pass the same object again to reload the page.
+  const tab = browser.tab ?? {};
   document.featurePolicy = browser.featurePolicy;
   document.createElement = () => {
     const item = new Element();
@@ -91,6 +93,11 @@ async function openPlayer(translate = async (text) => '基本 ' + text, live = f
   const payloads = [];
   const context = {
     document, window, Element, Event, AbortController, URLSearchParams, performance: { now: () => now },
+    sessionStorage: {
+      getItem: (key) => tab[key] ?? null,
+      setItem(key, value) { tab[key] = String(value); },
+      removeItem(key) { delete tab[key]; },
+    },
     getSelection: () => ({ rangeCount: 0 }),
     clearTimeout, setTimeout: () => 1,
     location: new URL('https://www.youtube.com/watch?v=test'),
@@ -199,7 +206,11 @@ async function openPlayer(translate = async (text) => '基本 ' + text, live = f
     },
     playingCaptions: () => player.classList.contains('bce-replaces-native'),
     navigate(id) { context.location.search = '?v=' + id; document.dispatchEvent(new Event('yt-navigate-finish')); poll(); },
-    enabledFromOtherTab(value) { changed({ bceCaptionsEnabled: { newValue: value } }, 'local'); },
+    popupSwitch(enabled) {
+      let reply;
+      onMessage({ type: 'bce-set-enabled', enabled }, {}, (value) => { reply = value; });
+      return reply;
+    },
     readyState(value) { video.readyState = value; poll(); },
     status() {
       let reply;
@@ -216,4 +227,7 @@ async function openPlayer(translate = async (text) => '基本 ' + text, live = f
   };
 }
 
-module.exports = { Element, flush, deferred, openPlayer };
+// `browser.tab` of a tab whose captions are already on for the harness's video.
+const captionsOn = () => ({ bceEnabledVideo: 'test' });
+
+module.exports = { Element, flush, deferred, openPlayer, captionsOn };

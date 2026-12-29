@@ -1,14 +1,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { deferred, flush, openPlayer } = require('./player-harness');
+const { deferred, flush, openPlayer, captionsOn } = require('./player-harness');
 
 test('video review analyzes the loaded track on request and reopens the saved result', async () => {
   const requests = [];
   const stored = {
-    bceCaptionsEnabled: true, bceVocabularyEnabled: true,
+    bceVocabularyEnabled: true,
     bceSavedWords: [{ videoId: 'test', language: 'en', text: 'One' }],
   };
-  const player = await openPlayer(undefined, false, stored, { onReview(message) {
+  const player = await openPlayer(undefined, false, stored, { tab: captionsOn(), onReview(message) {
     requests.push(message);
     if (message.type === 'bce-review-analyze') return { ok: true, words: [
       { videoId: 'test', language: 'en', text: 'One', context: { sentence: 'One', offset: 0 },
@@ -50,8 +50,8 @@ test('video review analyzes the loaded track on request and reopens the saved re
 });
 
 test('a manually saved caption is available in the current video review', async () => {
-  const stored = { bceCaptionsEnabled: true, bceVocabularyEnabled: true };
-  const player = await openPlayer(undefined, false, stored, { onReview({ type, sentence }) {
+  const stored = { bceVocabularyEnabled: true };
+  const player = await openPlayer(undefined, false, stored, { tab: captionsOn(), onReview({ type, sentence }) {
     if (type !== 'bce-review-save-sentence') return;
     stored.bceSavedSentences = [sentence];
     return { ok: true };
@@ -72,8 +72,8 @@ test('a manually saved caption is available in the current video review', async 
 test('retrying a video review resumes from the failed batch', async () => {
   const starts = [];
   const cues = Array.from({ length: 81 }, (_, index) => ({ text: `Line ${index}`, start: index * 2, end: index * 2 + 2 }));
-  const stored = { bceCaptionsEnabled: true, bceVocabularyEnabled: true };
-  const player = await openPlayer(undefined, false, stored, { cues, onReview(message) {
+  const stored = { bceVocabularyEnabled: true };
+  const player = await openPlayer(undefined, false, stored, { tab: captionsOn(), cues, onReview(message) {
     if (message.type !== 'bce-review-analyze') return { ok: true };
     starts.push(message.lines[0]);
     return starts.length === 2 ? { ok: false, error: 'timeout' } : { ok: true, words: [] };
@@ -96,7 +96,7 @@ test('retrying a video review resumes from the failed batch', async () => {
 test('reopening a video review reuses its in-flight analysis', async () => {
   const pending = deferred();
   let calls = 0;
-  const player = await openPlayer(undefined, false, { bceCaptionsEnabled: true, bceVocabularyEnabled: true }, {
+  const player = await openPlayer(undefined, false, { bceVocabularyEnabled: true }, { tab: captionsOn(),
     onReview({ type }) {
       if (type !== 'bce-review-analyze') return { ok: true };
       calls += 1;
@@ -120,10 +120,10 @@ test('reopening a video review reuses its in-flight analysis', async () => {
 });
 
 test('vocabulary is off by default and can be re-enabled without losing saved words', async () => {
-  const stored = { bceCaptionsEnabled: true, bceSavedWords: [{ videoId: 'test', language: 'en', text: 'Saved' }] };
+  const stored = { bceSavedWords: [{ videoId: 'test', language: 'en', text: 'Saved' }] };
   const copied = [];
   const lookedUp = [];
-  const player = await openPlayer(undefined, false, stored, {
+  const player = await openPlayer(undefined, false, stored, { tab: captionsOn(),
     onCopy: (text) => copied.push(text), onLookupWord: (word) => lookedUp.push(word),
   });
 
@@ -152,10 +152,9 @@ test('only clicking an original subtitle word records it and each click still co
   const saved = [];
   const copied = [];
   const player = await openPlayer(async () => '中文', false, {
-    bceCaptionsEnabled: true,
     bceVocabularyEnabled: true,
     bceSettings: { glossary: 'One = 第一' },
-  }, { onCopy: (text) => copied.push(text), onLookupWord: (word) => {
+  }, { tab: captionsOn(), onCopy: (text) => copied.push(text), onLookupWord: (word) => {
     saved.push(word);
     return { ok: true, analysis: { meaning: '一', partOfSpeech: '數詞', lemma: 'one' } };
   } });
@@ -178,7 +177,7 @@ test('only clicking an original subtitle word records it and each click still co
 });
 
 test('unavailable AI only displays the local translation and the lookup status', async () => {
-  const player = await openPlayer(async () => '一', false, { bceCaptionsEnabled: true, bceVocabularyEnabled: true }, {
+  const player = await openPlayer(async () => '一', false, { bceVocabularyEnabled: true }, { tab: captionsOn(),
     onLookupWord: () => ({ ok: false, error: 'no-key' }),
   });
   player.clickWord();
@@ -190,7 +189,7 @@ test('unavailable AI only displays the local translation and the lookup status',
 test('a slower word lookup cannot replace the most recently selected word', async () => {
   let finishFirst;
   const first = new Promise((resolve) => { finishFirst = resolve; });
-  const player = await openPlayer(undefined, false, { bceCaptionsEnabled: true, bceVocabularyEnabled: true }, {
+  const player = await openPlayer(undefined, false, { bceVocabularyEnabled: true }, { tab: captionsOn(),
     onLookupWord: ({ text }) => text === 'One' ? first : { ok: true, analysis: { meaning: '二', partOfSpeech: '數詞' } },
   });
   player.clickWord();
@@ -204,19 +203,21 @@ test('a slower word lookup cannot replace the most recently selected word', asyn
 
 test('reopening a video shows only its saved words in a collapsed panel', async () => {
   const player = await openPlayer(undefined, false, {
-    bceCaptionsEnabled: true,
     bceVocabularyEnabled: true,
     bceSavedWords: [
       { videoId: 'test', language: 'en', text: 'First' },
       { videoId: 'silent', language: 'en', text: 'Other' },
     ],
-  });
+  }, { tab: captionsOn() });
   assert.equal(player.vocabulary.hidden, false);
   assert.equal(player.vocabulary.open, false);
   assert.equal(player.vocabularyList.textContent, 'First');
   player.navigate('silent');
   await flush();
   assert.equal(player.vocabularyList.textContent, 'Other');
-  player.enabledFromOtherTab(false);
+  assert.equal(player.vocabulary.hidden, true);
+  player.toggleCaptions();
+  assert.equal(player.vocabulary.hidden, false);
+  player.toggleCaptions();
   assert.equal(player.vocabulary.hidden, true);
 });

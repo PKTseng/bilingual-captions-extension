@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { Element, deferred, flush, openPlayer } = require('./player-harness');
 const transcript = require('../transcript.js');
 
-async function openLecture(stored = {}, selected = '關閉', waitForAiReply, requestUdemyTimedText) {
+async function openLecture({ on = false, ...stored } = {}, selected = '關閉', waitForAiReply, requestUdemyTimedText) {
   const location = new URL('https://www.udemy.com/course/nodejs-the-complete-guide/learn/lecture/11562990?start=0#overview');
   const cue = new Element();
   const controls = new Element();
@@ -15,6 +15,7 @@ async function openLecture(stored = {}, selected = '關閉', waitForAiReply, req
   }));
   const player = await openPlayer(async (text) => `翻譯 ${text}`, false, stored, {
     location,
+    tab: on ? { bceEnabledVideo: 'udemy:11562990' } : {},
     waitForAiReply,
     playerSelector: '[data-purpose="shaka-video-player"]',
     playerElements: {
@@ -54,7 +55,7 @@ test('Udemy opens English CC, translates each displayed cue and restores the pri
 });
 
 test('Udemy joins available timed captions and switches at the next sentence even if its native text lags', async () => {
-  const { player, cue, options } = await openLecture({ bceCaptionsEnabled: true }, '關閉', undefined,
+  const { player, cue, options } = await openLecture({ on: true }, '關閉', undefined,
     async () => ({ language: 'en', source: 'Udemy 英文字幕軌', cues: transcript.sentenceCues([
       { start: 10, end: 11, text: 'Run npm start' },
       { start: 11, end: 13, text: 'to launch the server.' },
@@ -81,7 +82,7 @@ test('Udemy joins available timed captions and switches at the next sentence eve
 test('Udemy shows a long bilingual sentence in short pieces at the cue boundaries', async () => {
   const first = 'When you finish installing the dependencies and starting the development server';
   const second = 'open your browser to check that the application is running locally.';
-  const { player, cue } = await openLecture({ bceCaptionsEnabled: true }, '關閉', undefined,
+  const { player, cue } = await openLecture({ on: true }, '關閉', undefined,
     async () => ({ language: 'en', source: 'Udemy 英文字幕軌', cues: transcript.sentenceCues([
       { start: 10, end: 15, text: first },
       { start: 15, end: 19, text: second },
@@ -98,7 +99,7 @@ test('Udemy shows a long bilingual sentence in short pieces at the cue boundarie
 });
 
 test('Udemy sends earlier captions as context while their AI replies are pending', async () => {
-  const { player, cue } = await openLecture({ bceCaptionsEnabled: true, bceSettings: { tier: 'ai' } });
+  const { player, cue } = await openLecture({ on: true, bceSettings: { tier: 'ai' } });
   cue.textContent = 'Download the starter project.';
   player.go(10);
   await flush();
@@ -117,7 +118,7 @@ test('Udemy sends course context on the first cue and requests a replacement for
   const model = `${DEFAULT_SETTINGS.ai.provider}/${DEFAULT_SETTINGS.ai.model}`;
   const oldKey = `bceTx4:udemy:11562990|${model}~udemy-context`;
   const { player, cue } = await openLecture({
-    bceCaptionsEnabled: true,
+    on: true,
     bceSettings: { tier: 'ai' },
     [oldKey]: { lines: [[text, '可以找到附在這部影片上的我的狀態。']] },
   });
@@ -137,7 +138,7 @@ test('Udemy sends course context on the first cue and requests a replacement for
 });
 
 test('Udemy leaves pre-seek captions out of the new position’s AI context', async () => {
-  const { player, cue } = await openLecture({ bceCaptionsEnabled: true, bceSettings: { tier: 'ai' } },
+  const { player, cue } = await openLecture({ on: true, bceSettings: { tier: 'ai' } },
     '關閉', () => Promise.resolve());
   cue.textContent = 'Install the dependencies first.';
   player.go(10);
@@ -153,7 +154,7 @@ test('Udemy leaves pre-seek captions out of the new position’s AI context', as
 test('Udemy displays the current AI result without waiting for the previous cue’s request', async () => {
   const first = deferred();
   const second = deferred();
-  const { player, cue } = await openLecture({ bceCaptionsEnabled: true, bceSettings: { tier: 'ai' } },
+  const { player, cue } = await openLecture({ on: true, bceSettings: { tier: 'ai' } },
     '關閉', ([text]) => text === 'Start the server.' ? first.promise : second.promise);
   cue.textContent = 'Start the server.';
   player.go(10);
@@ -172,7 +173,7 @@ test('Udemy displays the current AI result without waiting for the previous cue�
 });
 
 test('Udemy clears the previous cue and ignores a manually selected non-English track', async () => {
-  const { player, cue, options } = await openLecture({ bceCaptionsEnabled: true });
+  const { player, cue, options } = await openLecture({ on: true });
   cue.textContent = 'Run npm start';
   player.go(14);
   await flush();
@@ -187,7 +188,7 @@ test('Udemy clears the previous cue and ignores a manually selected non-English 
 });
 
 test('Udemy passes the displayed English cue and personal glossary to AI translation', async () => {
-  const { player, cue } = await openLecture({ bceCaptionsEnabled: true,
+  const { player, cue } = await openLecture({ on: true,
     bceSettings: { tier: 'ai', glossary: 'package = 套件' } });
   cue.textContent = 'Install the package';
   player.go(10);
